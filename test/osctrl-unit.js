@@ -111,8 +111,12 @@ console.log("\n--- against the mock server ---");
   try {
     const o = createOsctrl({ OSCTRL_API_URL: "http://localhost:4450", OSCTRL_API_USER: "ai-readonly", OSCTRL_API_PASSWORD: "s3cret", OSCTRL_QUERY_POLL_MS: "20", OSCTRL_QUERY_TIMEOUT_MS: "2000" }, log);
     const r = await o.runRecipe("jdoe-mbp", "disk_full");
-    ok("a recipe cites the exact query it ran and comes back with rows", !r.error && r.queryRun === o.RECIPES.disk_full.sql && r.rowCount > 0);
-    ok("the installed_apps recipe uses osquery 5.24.1's real apps columns, not the ones that don't exist", o.RECIPES.installed_apps.sql === "SELECT name, bundle_short_version AS version, last_opened_time FROM apps");
+    ok("a recipe cites the exact query it ran and comes back with rows", !r.error && r.results.length === 1 && r.results[0].sql === o.RECIPES.disk_full.sql[0] && r.results[0].rowCount > 0);
+    ok("the installed_apps recipe uses osquery 5.24.1's real apps columns, not the ones that don't exist", o.RECIPES.installed_apps.sql[0] === "SELECT name, bundle_short_version AS version, last_opened_time FROM apps");
+    const slow = await o.runRecipe("jdoe-mbp", "slow");
+    ok("a multi-query recipe (e.g. 'slow') runs each query separately and reports each one's own rows, not one string that only the first statement answers", slow.results.length === 2 && slow.results.every(x => !x.error && x.rowCount > 0) && slow.results[0].sql === o.RECIPES.slow.sql[0] && slow.results[1].sql === o.RECIPES.slow.sql[1]);
+    const network = await o.runRecipe("jdoe-mbp", "network");
+    ok("the network recipe's fourth query joins process_open_sockets to processes, to see which app is using the network", o.RECIPES.network.sql.length === 4 && o.RECIPES.network.sql[3].includes("process_open_sockets") && network.results.length === 4);
     const bad = await o.runRecipe("jdoe-mbp", "not_a_real_recipe");
     ok("an unknown recipe name is a plain error", !!bad.error);
     const missing = await createOsctrl({ OSCTRL_API_URL: "http://localhost:4450", OSCTRL_API_USER: "wrong", OSCTRL_API_PASSWORD: "wrong" }, log).nodes().catch(e => e);

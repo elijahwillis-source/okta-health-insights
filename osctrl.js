@@ -42,14 +42,23 @@ const SCHEDULED = {
   osVersion: "macos_os_version", uptime: "macos_uptime", apps: "macos_apps"
 };
 
-// the six read-only troubleshooting recipes Iris can run on demand (integration spec, section 5)
+// The six read-only troubleshooting recipes Iris can run on demand (integration spec, section 5). `sql` is an
+// ARRAY of one or more independent queries: osctrl's distributed-query endpoint runs one SQL statement per
+// submission, so a single string with several `;`-separated SELECTs only ever returns the first one's rows
+// (verified live: the "slow" check's process list came back empty while its uptime query worked fine). Each
+// entry here is submitted and polled separately and the results are reported per-query, never concatenated
+// into one string again.
 const RECIPES = {
-  disk_full: { label: "Is the disk full?", sql: "SELECT * FROM mounts WHERE path = '/'" },
-  slow: { label: "Why is it slow?", sql: "SELECT * FROM uptime; SELECT pid, name, resident_size FROM processes ORDER BY resident_size DESC LIMIT 10" },
-  battery: { label: "Battery problems?", sql: "SELECT * FROM battery" },
-  network: { label: "Network issues?", sql: "SELECT * FROM interface_addresses; SELECT * FROM routes; SELECT * FROM dns_resolvers" },
-  crashing: { label: "Is it crashing?", sql: "SELECT * FROM crashes WHERE datetime > strftime('%s','now','-7 days')" },
-  installed_apps: { label: "What's installed?", sql: "SELECT name, bundle_short_version AS version, last_opened_time FROM apps" }
+  disk_full: { label: "Is the disk full?", sql: ["SELECT * FROM mounts WHERE path = '/'"] },
+  slow: { label: "Why is it slow?", sql: ["SELECT * FROM uptime", "SELECT pid, name, resident_size FROM processes ORDER BY resident_size DESC LIMIT 10"] },
+  battery: { label: "Battery problems?", sql: ["SELECT * FROM battery"] },
+  // the process_open_sockets join answers "which app is actually using the network", not just interface/route/DNS config
+  network: { label: "Network issues?", sql: [
+    "SELECT * FROM interface_addresses", "SELECT * FROM routes", "SELECT * FROM dns_resolvers",
+    "SELECT p.name, p.pid, s.local_address, s.local_port, s.remote_address, s.remote_port, s.protocol FROM process_open_sockets s JOIN processes p ON p.pid = s.pid WHERE s.remote_address != '' ORDER BY p.name LIMIT 50"
+  ] },
+  crashing: { label: "Is it crashing?", sql: ["SELECT * FROM crashes WHERE datetime > strftime('%s','now','-7 days')"] },
+  installed_apps: { label: "What's installed?", sql: ["SELECT name, bundle_short_version AS version, last_opened_time FROM apps"] }
 };
 
 const firstOf = (o, ...keys) => { for (const k of keys) { const v = k.split(".").reduce((x, p) => (x && typeof x === "object" ? x[p] : undefined), o); if (v !== undefined && v !== null && v !== "") return v; } return null; };
@@ -372,18 +381,22 @@ function createOsctrl(env, log) {
       await new Promise(res => setTimeout(res, cfg.queryPollMs));
     }
   }
-  // run one of the six recipes against one device, returning the exact query used (for the assistant to cite) and what came back
+  // run one of the six recipes against one device. Each of the recipe's queries is submitted and polled as its
+  // own distributed query, in parallel, and reported separately (never recombined into one string or one row
+  // list) so the assistant can cite exactly which query each answer came from.
   async function runRecipe(deviceQuery, recipeKey) {
     const recipe = RECIPES[recipeKey]; if (!recipe) return { error: "Unknown recipe: " + recipeKey };
     const r = await resolveDevice(deviceQuery); if (r.error) return r;
-    const name = await submitQuery(r.node, recipe.sql);
-    if (!name) return { error: "osctrl accepted the query but did not return a name to poll results with." };
-    const { rows, timedOut } = await pollResults(name);
-    return {
-      device: r.node.hostname || r.node.serial || r.node.uuid, recipe: recipe.label, queryRun: recipe.sql,
-      timedOut, note: timedOut ? "The device has not reported back within the wait time — it may be offline or asleep." : undefined,
-      rowCount: rows.length, rows: rows.slice(0, 50).map(colsOf)
-    };
+    const results = await Promise.all(recipe.sql.map(async sql => {
+      const name = await submitQuery(r.node, sql);
+      if (!name) return { sql, error: "osctrl accepted the query but did not return a name to poll results with." };
+      const { rows, timedOut } = await pollResults(name);
+      return {
+        sql, timedOut, note: timedOut ? "The device has not reported back within the wait time for this query — it may be offline or asleep." : undefined,
+        rowCount: rows.length, rows: rows.slice(0, 50).map(colsOf)
+      };
+    }));
+    return { device: r.node.hostname || r.node.serial || r.node.uuid, recipe: recipe.label, results };
   }
 
   return {

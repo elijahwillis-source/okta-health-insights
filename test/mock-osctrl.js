@@ -14,7 +14,8 @@ const AUTH_MODE = process.env.MOCK_O_AUTH || "raw";
 const EXPIRE_AFTER = +process.env.MOCK_O_EXPIRE_AFTER || 0;
 const EVICT_AFTER = +process.env.MOCK_O_EVICT_AFTER || 0;
 
-let tokens = new Set(), calls = 0, flipped = false, lastQuery = null, evictedToken = null;
+let tokens = new Set(), calls = 0, flipped = false, evictedToken = null;
+const adhocQueries = new Set();   // names of every on-demand query ever submitted (a recipe can submit several at once)
 const counts = { logins: 0 };
 const NODES = [
   { uuid: "u-1", hostname: "jdoe-mbp.corp.local", hardware_serial: "C02ABCDEFG", platform: "darwin", platform_version: "14.5", memory: "17179869184", cpu: "Apple M3", system_info: { system: { hardware_model: "MacBook Pro" } }, osquery_version: "5.12.1", last_seen: Math.floor(Date.now() / 1000) - 120 },
@@ -108,13 +109,15 @@ const server = http.createServer(async (req, res) => {
   const resM = /^\/api\/v1\/queries\/([^/]+)\/results\/([^/]+)$/.exec(url.pathname);
   if (req.method === "GET" && resM) {
     const name = decodeURIComponent(resM[2]);
-    if (name === lastQuery && lastQuery) return json(res, 200, { results: [{ hostname: "jdoe-mbp.corp.local", columns: { path: "/", blocks_available: "9", blocks: "10" } }] });
+    // a recipe submits several independent on-demand queries at once (see osctrl.js's RECIPES), so this
+    // tracks every query name that was actually submitted, not just the one most recently submitted.
+    if (adhocQueries.has(name)) return json(res, 200, { results: [{ hostname: "jdoe-mbp.corp.local", columns: { path: "/", blocks_available: "9", blocks: "10" } }] });
     return json(res, 404, { error: "no such query" });
   }
   const qM = /^\/api\/v1\/queries\/([^/]+)$/.exec(url.pathname);
   if (req.method === "POST" && qM) {
-    const b = await readBody(req); lastQuery = "adhoc-" + Math.random().toString(36).slice(2);
-    return json(res, 200, { query_name: lastQuery, targeted: b.uuids || b.hostnames || b.hardware_serials || [] });
+    const b = await readBody(req); const name = "adhoc-" + Math.random().toString(36).slice(2); adhocQueries.add(name);
+    return json(res, 200, { query_name: name, targeted: b.uuids || b.hostnames || b.hardware_serials || [] });
   }
   json(res, 404, { error: "not found" });
 });

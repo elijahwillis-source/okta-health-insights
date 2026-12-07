@@ -67,7 +67,7 @@ check "assistant can look up a device's health live" "TOOL RESULT SEEN" "$R4"
 check "assistant's device lookup found the device's identity" "identity" "$R4"
 R5=$(curl -s $A -XPOST localhost:8099/api/chat -H 'content-type: application/json' \
   -d '{"messages":[{"role":"user","content":"run-device-check please"}],"summary":{},"windowMs":604800000}')
-check "assistant can run a live read-only device recipe" "queryRun" "$R5"
+check "assistant can run a live read-only device recipe" "rowCount" "$R5"
 chat() { curl -s $A -XPOST localhost:8099/api/chat -H 'content-type: application/json' -d "{\"messages\":[{\"role\":\"user\",\"content\":\"$1\"}],\"summary\":{},\"windowMs\":604800000}"; }
 check "assistant recovers from an empty reply"   "RECOVERED" "$(chat empty-reply)"
 check "assistant flags a cut-off answer"         "cut off" "$(chat cutoff)"
