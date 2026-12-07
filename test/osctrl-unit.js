@@ -109,12 +109,16 @@ console.log("\n--- against the mock server ---");
   delete require.cache[require.resolve("./mock-osctrl")];
   const mock2 = require("./mock-osctrl");
   try {
-    const o = createOsctrl({ OSCTRL_API_URL: "http://localhost:4450", OSCTRL_API_USER: "ai-readonly", OSCTRL_API_PASSWORD: "s3cret", OSCTRL_QUERY_POLL_MS: "20", OSCTRL_QUERY_TIMEOUT_MS: "2000" }, log);
+    const o = createOsctrl({ OSCTRL_API_URL: "http://localhost:4450", OSCTRL_API_USER: "ai-readonly", OSCTRL_API_PASSWORD: "s3cret", OSCTRL_QUERY_POLL_MS: "20", OSCTRL_QUERY_TIMEOUT_MS: "2000", OSCTRL_CPU_SAMPLE_MS: "30" }, log);
     const r = await o.runRecipe("jdoe-mbp", "disk_full");
     ok("a recipe cites the exact query it ran and comes back with rows", !r.error && r.results.length === 1 && r.results[0].sql === o.RECIPES.disk_full.sql[0] && r.results[0].rowCount > 0);
     ok("the installed_apps recipe uses osquery 5.24.1's real apps columns, not the ones that don't exist", o.RECIPES.installed_apps.sql[0] === "SELECT name, bundle_short_version AS version, last_opened_time FROM apps");
     const slow = await o.runRecipe("jdoe-mbp", "slow");
-    ok("a multi-query recipe (e.g. 'slow') runs each query separately and reports each one's own rows, not one string that only the first statement answers", slow.results.length === 2 && slow.results.every(x => !x.error && x.rowCount > 0) && slow.results[0].sql === o.RECIPES.slow.sql[0] && slow.results[1].sql === o.RECIPES.slow.sql[1]);
+    ok("a multi-query recipe (e.g. 'slow') runs each query separately and reports each one's own rows, not one string that only the first statement answers", slow.results.length === 3 && slow.results.slice(0, 2).every(x => !x.error && x.rowCount > 0) && slow.results[0].sql === o.RECIPES.slow.sql[0] && slow.results[1].sql === o.RECIPES.slow.sql[1]);
+    const cpuResult = slow.results[2];
+    ok("'slow' also samples CPU use twice a few milliseconds apart and ranks the busier process first", !cpuResult.error && cpuResult.rows.length === 2 && cpuResult.rows[0].name === "HeavyApp" && cpuResult.rows[0].cpuPercent > cpuResult.rows[1].cpuPercent);
+    const mem = await o.runRecipe("jdoe-mbp", "memory");
+    ok("the memory recipe queries memory_info for live free-memory/swap figures", mem.results.length === 1 && mem.results[0].sql === o.RECIPES.memory.sql[0]);
     const network = await o.runRecipe("jdoe-mbp", "network");
     ok("the network recipe's fourth query joins process_open_sockets to processes, to see which app is using the network", o.RECIPES.network.sql.length === 4 && o.RECIPES.network.sql[3].includes("process_open_sockets") && network.results.length === 4);
     const bad = await o.runRecipe("jdoe-mbp", "not_a_real_recipe");

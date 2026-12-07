@@ -275,7 +275,7 @@ The **Device health** page shows every enrolled Mac from [osctrl](https://osctrl
 
 **The health score is honest about what it cannot see.** Two of its components — memory headroom and recent crashes — need osquery data this integration does not schedule a query for yet. Rather than guess, those components show as "partial" and score full marks, so a query nobody configured can never unfairly drag a device's score down; add the matching scheduled query in osctrl to make them live.
 
-**Iris can use it too.** With osctrl connected, the assistant can look up one device's full health (`lookup_device_health`) or run one of six live, read-only troubleshooting checks on a specific device — is the disk full, why is it slow, battery problems, network issues, is it crashing, what's installed (`run_device_check`) — and always says which query produced the answer. A live check waits up to two minutes for the device to answer; it may be offline or asleep.
+**Iris can use it too.** With osctrl connected, the assistant can look up one device's full health (`lookup_device_health`) or run one of seven live, read-only troubleshooting checks on a specific device — is the disk full, why is it slow (also samples CPU use per process live, a few seconds apart), battery problems, network issues (including which app has open connections), is it crashing, what's installed, memory pressure (`run_device_check`) — and always says which query produced the answer. A live check waits up to two minutes for the device to answer; it may be offline or asleep.
 
 ## How the error explanations work
 
