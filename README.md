@@ -112,6 +112,14 @@ Open `/api/diagnostics` on the deployed service and check:
 - **Filters on both lookups.** Once you look up an app or a person, a filter bar appears with the error type (with counts for that app or person), failed or denied, "reason contains", "hide errors containing", and a person (app lookup) or an app (person lookup). They only change that lookup's results, are never saved, and reset when you look up something else. They do not touch the dashboard or Errors page filters.
 - Long errors (for example one that lists dozens of member ids) are shown on one line with the ids removed and repeats collapsed, with the original in the tooltip, everywhere.
 
+## Security signals: password spray and account compromise, across everyone
+
+The Overview page has a **Security signals** card: a live, read-only sweep of Okta's System Log for two specific patterns, across the whole organization, not one named person. **Run a live security sweep** scans the last 7, 30 or 90 days of failed and denied sign-ins and looks for:
+- **Possible password spray** — one IP address failing sign-in against several different accounts.
+- **Possible account compromise** — an account with a run of sign-in failures immediately followed by a SUCCESS from a different IP, city or country (the strongest single signal that a credential was guessed or phished, then used). This only checks the most-failed accounts in the window, not every account that ever had one failure, to keep each sweep fast and bounded.
+
+Click a result to see the detail (sample accounts for a spray IP; each failure-then-success pattern for a flagged account, with a link to open that person on the People page) in the same detail drawer used everywhere else. It is a pattern match, not proof — a success from a new place can just as easily be someone travelling or using a VPN, and it never implies the dashboard can block an IP or lock an account; it can only read. **It does not run on page load**, on purpose: it is a genuinely expensive, multi-call live lookup (its own tighter rate limit, `OSCTRL`-style caching for five minutes), and it shares Okta's rate budget with the live polling loop — see "Okta rate limits" below. Iris can run the same sweep from chat (`find_suspicious_activity`) for broad questions like "any suspicious activity"; for one named person, she uses `lookup_user_events` instead, which flags the same failure-then-new-place-success pattern for just that person (`suspiciousPatterns` in its answer).
+
 ## Single sign-on with Okta, roles and the audit log
 
 Sightline can sign people in with Okta (OpenID Connect, authorization code flow with PKCE). Set the variables below and everyone is asked to sign in; leave them out and nothing changes (the password if you set one, otherwise open).
@@ -213,7 +221,7 @@ A rule says what to watch for (successful sign-ins, failed sign-ins, invalid pas
 - **Events with no known location are ignored** (an internal address has no country), so they can neither match a watch list nor count as "outside". Only Okta sign-in events are looked at (a session starting, and MFA checks), not single sign-on to apps.
 - **How quickly:** a new event is looked at on the next poll (`POLL_INTERVAL_SECONDS`, 60 by default), including while old history is still loading after a restart.
 
-**Integrations.** The **Integrations** page (in the menu) lists what Sightline connects to, in cards grouped by purpose, with Overview, All and Connected tabs, a search box, and a status on each card: Notifications (Slack; Microsoft Teams, Email and Webhook are shown as coming soon), Data sources (Okta, Google Workspace) and AI (Iris, powered by Anthropic). A card opens its page with the details of the connection and how it is set up (by name, never showing a secret).
+**Integrations.** The **Integrations** page (in the menu) lists what Sightline connects to, in cards grouped by purpose, with Overview, All and Connected tabs, a search box, and a status on each card: Notifications (Slack; Microsoft Teams, Email and Webhook are shown as coming soon), Data sources (Okta, Google Workspace, Device health/osctrl) and AI (Iris, powered by Anthropic). A card opens its page with the details of the connection and how it is set up (by name, never showing a secret).
 
 **Slack** is optional, set up with one pasted file, and only about where alerts go. On the Integrations page, the Slack card opens a page with the connection (default channel, test message, last problem) and **Alert routing**: for each alert that is checked on the server (location alerts), a switch for "send to Slack" and a channel box (empty means the default channel). Saving routing needs a reason and is audited like any other change to an alert. Alerts that are checked in the browser (the error and Google alerts) cannot go to Slack yet, and the page says so. **Set up Slack** opens a step-by-step guide (admins and owners) that shows what to click, with a simplified picture of each Slack screen, the real manifest ready to copy, a ready-made message for whoever runs Sightline, and a last step that notices by itself when Slack is connected and can send a test message. In short:
 
@@ -296,6 +304,7 @@ Events are kept in memory only, and are not written to disk. When someone uses t
 | `GET /api/diagnostics` | Why an app shows "No events": polling state, buffer size, apps with no events, and names that look duplicated |
 | `GET /api/user-events?q=…&q=…&days=7` | Live per-user search of Okta's System Log (newest first, max 90 days). Uses the same read-only log permission; ignores `OKTA_LOG_FILTER` |
 | `GET /api/app-events?id=…&days=7` | Live per-app errors from Okta's System Log (failures and denies, newest first, max 90 days, up to three ids). Uses the same read-only log permission |
+| `GET /api/security/suspicious-activity?days=30` | Live, org-wide password-spray and account-compromise sweep (max 90 days). Its own tighter rate limit and a five-minute cache — this is the most expensive live lookup in the app |
 | `POST /api/explain-error` | `{reason, apps, eventTypes, count, people}` returns `{text, cached}`: a short explanation of one error and how to fix it. No tools, cached 24 hours by error text; shares the assistant rate limit |
 | `POST /api/chat` | `{messages, summary, windowMs, focus}` → `{text}` (`focus: true` is the one-event mode the Explain buttons use) |
 | `GET /api/geo/alerts?since=<iso>` | Location alerts raised, newest first (any signed-in person) |
@@ -319,4 +328,4 @@ bash test/browser/run-geo-ui.sh   # the Location alerts section in a real browse
 
 ## Roadmap ideas
 
-Persist history (SQLite/Postgres) so restarts are instant and trends go beyond 7 days; alert to Slack when an app goes silent; per-app provisioning health pulled from the Apps API; role-based views.
+Persist history (SQLite/Postgres) so restarts are instant and trends go beyond 7 days; alert to Slack when an app goes silent; per-app provisioning health pulled from the Apps API; role-based views; a one-page "Security Posture" view synthesizing Okta, Google OAuth, Device Health and the security-signals sweep into a single executive-legible summary (the pieces all exist separately today; this would be presentation, not new data).

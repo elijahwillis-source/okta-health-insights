@@ -374,6 +374,11 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--surface2)}
         <div class="vhead"><div><p class="vs">How healthy your IT is right now: errors, busy apps, and what needs a look.</p></div></div>
         <div class="fbar" data-fbar="compact" data-fscope="dash"></div>
         <div class="kpis" id="kpis"></div>
+        <div class="card" id="secCard">
+          <h2>Security signals</h2>
+          <p class="hint">Password-spray IPs and accounts with a failed-sign-in run followed by a success somewhere new — found live across the whole org, not just one person.</p>
+          <div id="secSignals"></div>
+        </div>
         <div class="two">
           <div class="card"><h2>Apps at a glance</h2><p class="hint">How many apps are in use, quiet or silent.</p><div id="glance"></div></div>
           <div class="card"><h2>Latest alerts</h2><p class="hint">The most recent notifications from your alert rules.</p><div id="latestAlerts"></div></div>
@@ -836,7 +841,7 @@ function render(){
 
   renderAppsPanel(C);
   renderGlance(C); renderDataSrc(); renderFilterBars(); renderErrorsView(C);
-  evaluateAlerts(C); renderBell(); renderLatestAlerts(); renderPolicyBadge(); if(S.view==="policy") renderPolicy(); if(S.view==="google") renderGoogleView(true); if(S.view==="devices") renderDevicesView(true); if(S.view==="integrations"){ const a=document.activeElement; if(!(a&&a.closest&&a.closest("#view-integrations input"))) renderIntegrations(); }          // keep the status chips current, but never while someone is typing
+  evaluateAlerts(C); renderBell(); renderLatestAlerts(); renderPolicyBadge(); if(S.view==="policy") renderPolicy(); if(S.view==="google") renderGoogleView(true); if(S.view==="devices") renderDevicesView(true); if(S.view==="overview") renderSecuritySignals(); if(S.view==="integrations"){ const a=document.activeElement; if(!(a&&a.closest&&a.closest("#view-integrations input"))) renderIntegrations(); }          // keep the status chips current, but never while someone is typing
   updateFilterPill();
 
   renderTimeline(C);
@@ -847,6 +852,79 @@ function render(){
   if(S.uperson) renderPerson();
   if(S.aapp) renderApp();
 }
+
+/* ---------- Security signals: password-spray + compromised-account patterns, org-wide ---------- */
+// A live, up-to-90-day scan of Okta's System Log for two specific shapes: one IP failing sign-in against many
+// accounts (password spray), and an account whose failures were immediately followed by a success somewhere
+// new (the same check lookupUser's suspiciousPatterns does for one named person, run here across everyone).
+// Needs a real live Okta connection, not sample data or a loaded file (viaOkta()) -- the server does the scan.
+S.sec={data:null,loading:false,error:null,loadedAt:0,days:30};
+async function loadSecuritySignals(days){
+  if(!viaOkta()) return;
+  S.sec.loading=true; S.sec.error=null; renderSecuritySignals();
+  try{
+    const r=await fetch("api/security/suspicious-activity?days="+(days||S.sec.days));
+    const j=await r.json().catch(()=>({}));
+    if(!r.ok) throw new Error(j.error||("HTTP "+r.status));
+    S.sec.data=j; S.sec.days=j.searchedDays||days||S.sec.days;
+  }catch(err){ S.sec.error=err.message; }
+  S.sec.loading=false; S.sec.loadedAt=Date.now(); renderSecuritySignals();
+}
+function renderSecuritySignals(){
+  const el=$("#secSignals"); if(!el) return;
+  if(!viaOkta()){ el.innerHTML='<p class="hint">Needs a live Okta connection (not sample data or a loaded file).</p>'; return; }
+  const d=S.sec.data, spray=(d&&d.passwordSprayIndicators)||[], comp=(d&&d.possibleCompromisedAccounts)||[];
+  const dayOpt=(v,l)=>'<option value="'+v+'"'+(S.sec.days===v?" selected":"")+'>'+l+'</option>';
+  const dayPicker='<label class="ctl">Look back <select id="secDays">'+dayOpt(7,"7 days")+dayOpt(30,"30 days")+dayOpt(90,"90 days")+'</select></label>';
+  // deliberately NOT auto-run on page load: this is a real live, multi-call Okta scan (password-spray grouping,
+  // plus a deeper per-account lookup for the most-failed accounts), and it shares the same Okta rate budget the
+  // live polling loop depends on. It only runs when asked for, by a person who wants the answer right now.
+  if(d===null&&!S.sec.loading&&!S.sec.error){ el.innerHTML='<div class="ctl" style="flex-wrap:wrap">'+dayPicker+'<button type="button" class="primary" id="secRescan">Run a live security sweep</button></div>'; return; }
+  const head='<div class="ctl" style="margin-bottom:10px;flex-wrap:wrap">'+(S.sec.loading? '<span class="gsub">Scanning the last '+S.sec.days+' days…</span>' : S.sec.error? '<span class="gwarn" style="padding:4px 10px">'+esc(S.sec.error)+'</span>' : d? '<span>'+fmtN(d.failuresAndDeniesScanned)+' failed/denied sign-ins scanned over '+d.searchedDays+' days'+(d.truncatedByLimit?' (stopped at the limit)':'')+'</span>' : "")+
+    '<span class="spacer"></span>'+dayPicker+
+    '<button type="button" class="ghost" id="secRescan">Scan again</button></div>';
+  if(S.sec.loading&&!d){ el.innerHTML=head+'<div class="empty">Scanning the System Log live — this can take a little while for 90 days.</div>'; return; }
+  if(d&&!spray.length&&!comp.length){ el.innerHTML=head+'<div class="empty">'+esc(d.note||"Nothing found in this window.")+'</div>'; return; }
+  const sprayRows=spray.map((s,i)=>{ const open=S.idKind==="spray"&&S.idKey===String(i);
+    return '<tr class="urow'+(open?" open":"")+'" data-secspray="'+i+'" tabindex="0" role="button" aria-expanded="'+open+'"><td><span class="uchev" aria-hidden="true">▸</span>'+esc(s.ip)+'</td><td>'+esc([s.city,s.country].filter(Boolean).join(", ")||"—")+'</td><td><span class="rk high">'+s.distinctAccountsTargeted+' accounts</span></td><td>'+fmtN(s.totalFailures)+' failures</td></tr>'; }).join("");
+  const compRows=comp.map((c,i)=>{ const open=S.idKind==="compromise"&&S.idKey===String(i);
+    return '<tr class="urow'+(open?" open":"")+'" data-seccomp="'+i+'" tabindex="0" role="button" aria-expanded="'+open+'"><td><span class="uchev" aria-hidden="true">▸</span>'+esc(c.user)+'</td><td>'+c.patterns.length+' pattern'+(c.patterns.length===1?"":"s")+'</td></tr>'; }).join("");
+  el.innerHTML=head+
+    (spray.length? '<div class="gsec"><b>Possible password spray ('+spray.length+')</b><div class="scroll"><table><tr><th>IP</th><th>Location</th><th>Accounts targeted</th><th>Failures</th></tr>'+sprayRows+'</table></div></div>' : "")+
+    (comp.length? '<div class="gsec"><b>Possible account compromise ('+comp.length+')</b><div class="scroll"><table><tr><th>Account</th><th></th></tr>'+compRows+'</table></div></div>' : "");
+}
+function securitySprayDetailHTML(s){
+  return '<div class="gsec"><b>IP</b><div class="gscope"><span>Address</span><span>'+esc(s.ip)+'</span></div>'+(s.city||s.country? '<div class="gscope"><span>Location</span><span>'+esc([s.city,s.country].filter(Boolean).join(", "))+'</span></div>' : "")+'<div class="gscope"><span>Accounts targeted</span><span>'+s.distinctAccountsTargeted+'</span></div><div class="gscope"><span>Total failures</span><span>'+fmtN(s.totalFailures)+'</span></div></div>'+
+    '<div class="gsec"><b>Sample accounts</b><div class="gppl">'+s.sampleAccounts.map(u=>'<span class="chip" data-k="user" data-v="'+esc(u)+'">'+esc(u)+'</span>').join("")+'</div></div>'+
+    '<p class="gsub">This is a pattern match on failed sign-ins, not proof of an attack. Read-only: nothing here can block an IP or lock an account.</p>';
+}
+function securityCompromiseDetailHTML(c){
+  return '<div class="xbtn"><button class="ghost" data-secopenuser="'+esc(c.user)+'">Open in People</button></div>'+
+    c.patterns.map(p=>'<div class="gsec"><b>'+p.failedAttempts+' failed attempt'+(p.failedAttempts===1?"":"s")+', then a success somewhere new</b>'+
+      '<div class="gscope"><span>Failed from</span><span>'+esc(p.failedFrom.join(", ")||"—")+'</span></div>'+
+      '<div class="gscope"><span>Succeeded at</span><span>'+esc(new Date(p.succeededAt).toLocaleString())+'</span></div>'+
+      '<div class="gscope"><span>Succeeded from</span><span>'+esc([p.succeededFrom.city,p.succeededFrom.country,p.succeededFrom.ip].filter(Boolean).join(", "))+'</span></div></div>').join("")+
+    '<p class="gsub">This is a pattern match, not proof of compromise — it could also be a person travelling or using a VPN. Read-only: nothing here can lock the account.</p>';
+}
+function openSecurityDrawer(kind,idx){
+  const d=S.sec.data; if(!d) return;
+  const list=kind==="spray"? d.passwordSprayIndicators : d.possibleCompromisedAccounts, item=list&&list[idx]; if(!item) return;
+  const key=String(idx);
+  if(S.idKind===kind&&S.idKey===key){ closeItemDrawer(); return; }
+  const title=kind==="spray"? item.ip : item.user, sub=kind==="spray"? "Possible password spray" : "Possible account compromise";
+  openItemDrawer(kind,key,title,sub,kind==="spray"? securitySprayDetailHTML(item) : securityCompromiseDetailHTML(item));
+  renderSecuritySignals();
+}
+$("#secCard").addEventListener("click",ev=>{
+  if(ev.target.closest("#secRescan")){ loadSecuritySignals(S.sec.days); return; }
+  const spray=ev.target.closest("[data-secspray]"); if(spray){ openSecurityDrawer("spray",+spray.dataset.secspray); return; }
+  const comp=ev.target.closest("[data-seccomp]"); if(comp){ openSecurityDrawer("compromise",+comp.dataset.seccomp); return; }
+});
+$("#secCard").addEventListener("change",ev=>{ if(ev.target.id==="secDays"){ S.sec.days=+ev.target.value; loadSecuritySignals(S.sec.days); } });
+$("#itemDrawer").addEventListener("click",ev=>{
+  if(S.idKind!=="compromise") return;
+  const b=ev.target.closest("[data-secopenuser]"); if(b){ closeItemDrawer(); openUser(b.dataset.secopenuser); return; }
+});
 
 /* ---------- app activity panel ---------- */
 // Four expandable sections, one per state. The page opens with just the headers (and the apps that need
@@ -954,6 +1032,7 @@ function closeItemDrawer(){
   if(wasKind==="user"&&S.C) renderUsersTable(S.C);          // clears the "open" highlight left on that row
   else if(wasKind==="app") renderGoogleView();
   else if(wasKind==="device") renderDevicesView();
+  else if(wasKind==="spray"||wasKind==="compromise") renderSecuritySignals();
 }
 $("#idClose").onclick=closeItemDrawer;
 
@@ -1177,7 +1256,7 @@ $("#errView").addEventListener("click",ev=>{
   if(ev.target.closest("[data-emore]")){ S.errShown=(S.errShown||50)+50; renderErrorsView(S.C); return; }
   if(ev.target.closest("[data-eless]")){ S.errShown=50; renderErrorsView(S.C); }
 });
-function renderViewExtras(v){ if(v==="integrations") renderIntegrations(); if(v==="errors"&&S.C) renderErrorsView(S.C); if(v==="alerts") renderAlertsView(); if(v==="google") renderGoogleView(); if(v==="devices") renderDevicesView(); if(v==="policy") renderPolicy(); }
+function renderViewExtras(v){ if(v==="integrations") renderIntegrations(); if(v==="errors"&&S.C) renderErrorsView(S.C); if(v==="alerts") renderAlertsView(); if(v==="google") renderGoogleView(); if(v==="devices") renderDevicesView(); if(v==="policy") renderPolicy(); if(v==="overview") renderSecuritySignals(); }
 // Why is a list of errors empty? Say so plainly, and offer to clear the filters when they are the cause.
 function emptyErrors(C,what){
   const on=filterActive(S.fil), clr=on? ' <button type="button" class="ghost" data-fa="clear">Clear filters</button>' : "";
@@ -1816,7 +1895,8 @@ function openAlertPicker(){
 /* ---------- Integrations: where Sightline reads from, and where it sends things ---------- */
 S.integ={tab:"overview",q:"",route:{}};
 const ICONS={slack:'<path d="M4 9h16M4 15h16M10 3L8 21M16 3l-2 18"/>',okta:'<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/>',google:'<path d="M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/>',
-  teams:'<rect x="4" y="6" width="16" height="12" rx="2"/><path d="M9 10h6M12 10v5"/>',email:'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>',webhook:'<path d="M8 8l-4 4 4 4M16 8l4 4-4 4M14 5l-4 14"/>'};
+  teams:'<rect x="4" y="6" width="16" height="12" rx="2"/><path d="M9 10h6M12 10v5"/>',email:'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>',webhook:'<path d="M8 8l-4 4 4 4M16 8l4 4-4 4M14 5l-4 14"/>',
+  devices:'<rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>'};
 const integIcon=id=> id==="iris"? '<svg viewBox="0 0 120 120" class="irisface" aria-hidden="true"><use href="#iris-hi"/></svg>' : '<svg viewBox="0 0 24 24" aria-hidden="true">'+ICONS[id]+'</svg>';
 const INTEG_GROUPS=[["Notifications","Where alerts are sent."],["Data sources","Where Sightline reads its information from."],["AI","What powers Iris."]];
 const stateChip=st=>({connected:'<span class="gchip ok">\u2713 Connected</span>',connect:'<span class="gchip">+ Connect</span>',soon:'<span class="gchip">Coming soon</span>',problem:'<span class="gchip warn">Needs attention</span>',sample:'<span class="gchip">Sample data</span>'})[st];
@@ -1829,6 +1909,7 @@ function integList(){
     {id:"webhook",group:"Notifications",name:"Webhook",desc:"Send alerts to any system that can receive them.",state:"soon"},
     {id:"okta",group:"Data sources",name:"Okta",desc:"Reads the System Log: sign-ins, errors, apps and people.",state:S.demo? "sample" : st.lastError? "problem" : st.live? "connected" : "connect"},
     {id:"google",group:"Data sources",name:"Google Workspace",desc:"Reads which apps people connected to their Google accounts.",state:(S.g&&S.g.configured)? "connected" : "connect"},
+    {id:"devices",group:"Data sources",name:"Device health",desc:"Reads device identity, OS, battery, disk, uptime and apps from osctrl, read-only.",state:(S.d&&S.d.configured)? "connected" : "connect"},
     {id:"iris",group:"AI",name:"Iris",desc:"Answers questions and explains errors in plain words. Powered by Anthropic.",state:st.assistant? "connected" : "connect"}
   ];
 }
@@ -1867,6 +1948,11 @@ function otherDetail(x){
     const g=S.g||{}, gs=g.status||{};
     rows=[["Status",g.configured? (g.demo? "Sample data" : "Connected") : "Not connected yet"]]; if(g.configured){ rows.push(["Acts as",gs.admin||"the configured admin"],["Events held",fmtN((g.events||[]).length)]); if(gs.lastError) rows.push(["Problem",gs.lastError]); }
     how= g.configured? 'Set by whoever runs Sightline: <code>GOOGLE_SA_KEY</code> and <code>GOOGLE_ADMIN_EMAIL</code>.' : 'To connect it, whoever runs Sightline sets <code>GOOGLE_SA_KEY</code> and <code>GOOGLE_ADMIN_EMAIL</code>. The <a class="lnk" href="#/google">Google OAuth page</a> explains how.';
+  } else if(x.id==="devices"){
+    const osc=S.d||{};
+    rows=[["Status",osc.configured? "Connected" : "Not connected yet"]];
+    if(osc.configured){ rows.push(["Devices",osc.list? fmtN(osc.list.length) : "not loaded yet — open Device health to load it"]); if(osc.error) rows.push(["Problem",osc.error]); }
+    how= osc.configured? 'Set by whoever runs Sightline: <code>OSCTRL_API_URL</code>, <code>OSCTRL_API_USER</code> and <code>OSCTRL_API_PASSWORD</code>, a dedicated read-only service account that cannot write, carve or remediate anything.' : 'To connect it, whoever runs Sightline sets <code>OSCTRL_API_URL</code>, <code>OSCTRL_API_USER</code> and <code>OSCTRL_API_PASSWORD</code>. The <a class="lnk" href="#/devices">Device health page</a> explains how.';
   } else if(x.id==="iris"){
     rows=[["Status",st.assistant? "Available" : "Not available yet"],["What she sees","Your question and the log data she looks up are sent to Anthropic\u2019s API to write an answer."],["What she cannot do","Change anything in Okta or Google. She only reads."]];
     how= st.assistant? 'Set by whoever runs Sightline: <code>ANTHROPIC_API_KEY</code>.' : 'To turn Iris on, whoever runs Sightline sets <code>ANTHROPIC_API_KEY</code>.';

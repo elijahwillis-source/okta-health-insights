@@ -520,6 +520,80 @@ async function assistantUserLookup(i) {
     events: ev.slice(0, 15).map(e => ({ time: e.published, result: e.outcome && e.outcome.result, eventType: e.eventType, app: appOf(e), reason: (e.outcome && e.outcome.reason) || null, ip: e.ip, city: e.city, country: e.country })) };
 }
 
+/* ------------------------------------------------- org-wide suspicious activity (a security sweep, not one person) */
+// flagSuccessAfterFailures above catches "failed, then succeeded from somewhere new" for ONE named person. This is
+// the org-wide version: one pass over every FAILURE/DENY in the window (never every event -- that would be the
+// whole log), read two ways:
+//   - grouped by IP, to catch password spraying: one IP failing sign-in against many distinct accounts
+//   - grouped by account, to find which accounts are worth the deeper (failures+successes) lookup that can
+//     actually tell whether a failure run was followed by a success somewhere else
+// Bounded on purpose: never returns raw per-event detail for the whole org, only a short ranked summary, and the
+// deeper per-account lookup only runs for the most-failed accounts (maxUsersToCheck), not everyone who ever failed once.
+async function orgFailureSearch(days) {
+  const since = new Date(Date.now() - days * 864e5).toISOString();
+  const events = []; let truncated = false;
+  for (const res of ["FAILURE", "DENY"]) {
+    let url = `${cfg.orgUrl}/api/v1/logs?since=${encodeURIComponent(since)}&filter=${encodeURIComponent('outcome.result eq "' + res + '"')}&limit=1000&sortOrder=DESCENDING`, pages = 0;
+    while (url) {
+      if (pages >= cfg.lookupMaxPages || events.length >= cfg.lookupMaxEvents) { truncated = true; break; }
+      const { json, next } = await oktaGet(url); pages++;
+      if (!json.length) break;
+      for (const raw of json) events.push(slim(raw));
+      url = next;
+    }
+  }
+  return { days, since, truncated, events };
+}
+function spraySignals(failureEvents, minDistinctAccounts) {
+  minDistinctAccounts = minDistinctAccounts || 4;
+  const byIp = new Map();
+  for (const e of failureEvents) {
+    if (!SIGNIN_EVENT.test(e.eventType || "") || !e.ip) continue;
+    const who = userRefs(e)[0]; if (!who) continue;
+    let s = byIp.get(e.ip); if (!s) { s = { ip: e.ip, city: e.city, country: e.country, accounts: new Set(), count: 0 }; byIp.set(e.ip, s); }
+    s.accounts.add(who.toLowerCase()); s.count++;
+  }
+  return [...byIp.values()].filter(s => s.accounts.size >= minDistinctAccounts).sort((a, b) => b.accounts.size - a.accounts.size).slice(0, 10)
+    .map(s => ({ ip: s.ip, city: s.city, country: s.country, distinctAccountsTargeted: s.accounts.size, totalFailures: s.count, sampleAccounts: [...s.accounts].slice(0, 8) }));
+}
+async function compromiseSignals(failureEvents, days, maxUsersToCheck) {
+  const byUser = new Map();
+  for (const e of failureEvents) {
+    if (!SIGNIN_EVENT.test(e.eventType || "")) continue;
+    const who = userRefs(e)[0]; if (!who) continue;
+    byUser.set(who.toLowerCase(), (byUser.get(who.toLowerCase()) || 0) + 1);
+  }
+  const topUsers = [...byUser.entries()].sort((a, b) => b[1] - a[1]).slice(0, maxUsersToCheck).map(x => x[0]);
+  const results = await Promise.all(topUsers.map(async user => {
+    try { const r = await userSearchCached([user], days); return { user, patterns: flagSuccessAfterFailures(r.events) }; }
+    catch { return { user, patterns: [] }; }
+  }));
+  return results.filter(x => x.patterns.length).map(x => ({ user: x.user, patterns: x.patterns.slice(0, 3) }));
+}
+const orgSearchCache = new Map();   // this pull is expensive (org-wide, up to 90 days), so a repeat search within 5 minutes reuses it
+async function suspiciousActivitySearch(days) {
+  days = Math.min(90, Math.max(1, +days || 30));
+  const key = "org|" + days, hit = orgSearchCache.get(key);
+  let r;
+  if (hit && Date.now() - hit.at < 300000) r = hit.data;
+  else {
+    try { r = await orgFailureSearch(days); } catch (err) { const e = new Error("Okta lookup failed: " + String(err.message || err).slice(0, 200)); e.status = 502; throw e; }
+    orgSearchCache.set(key, { at: Date.now(), data: r }); if (orgSearchCache.size > 10) orgSearchCache.delete(orgSearchCache.keys().next().value);
+  }
+  const passwordSprayIndicators = spraySignals(r.events);
+  const possibleCompromisedAccounts = await compromiseSignals(r.events, days, 15);
+  return {
+    searchedDays: days, failuresAndDeniesScanned: r.events.length, truncatedByLimit: r.truncated,
+    passwordSprayIndicators, possibleCompromisedAccounts,
+    note: (!passwordSprayIndicators.length && !possibleCompromisedAccounts.length) ? "Nothing matching either pattern in this window. This only catches these two specific shapes, not every kind of attack." : undefined
+  };
+}
+async function assistantSuspiciousActivity(i) {
+  i = i || {};
+  try { return await suspiciousActivitySearch(i.days); }
+  catch (err) { return { error: String(err.message || err).slice(0, 200) }; }
+}
+
 // find one Google OAuth app by name or client ID, using the same live events the dashboard's Google section is built from
 function resolveGoogleApps(name) {
   const q = String(name || "").trim().toLowerCase(); if (q.length < 2) return [];
@@ -572,7 +646,7 @@ YOUR VOICE: warm, calm and plain-spoken, like a capable colleague who is happy t
 Be practical and specific: explain the likely root cause, then give ordered steps with exact Admin Console paths (e.g. Applications > Applications > [app] > Provisioning / Assignments; Directory > People; Reports > System Log; Security > Authentication Policies) and relevant System Log eventTypes or filter expressions.
 Apply common knowledge: expired/revoked API tokens or OAuth grants in provisioning; license exhaustion in the target app; duplicate or mismatched attributes (email/username) in the target; group rules failing on missing profile attributes; attribute mapping and Okta Expression Language errors; rate limiting (429); sign-on policy denials; lockouts; import schedules; SCIM errors.
 Use the query_events tool to look at real events before drawing conclusions about specific apps or users. Be honest when the data is insufficient and say what extra data would help. Never invent events. Keep answers concise; use short lists for steps.
-Events carry ip, city and country when Okta reported them. For "is this person's account compromised" or "any suspicious activity" questions about ONE named person, use lookup_user_events over up to 90 days and lead with its suspiciousPatterns field (failures immediately followed by a success from a different place) — that is a stronger signal than anything you would notice by reading the event list yourself. Be upfront about what you cannot see across many accounts at once: you have no way to group failures by IP across the whole org to spot a password-spray pattern, and you cannot judge intent — only what the data is consistent with.
+Events carry ip, city and country when Okta reported them. For "is this person's account compromised" or "any suspicious activity" questions about ONE named person, use lookup_user_events over up to 90 days and lead with its suspiciousPatterns field (failures immediately followed by a success from a different place) — that is a stronger signal than anything you would notice by reading the event list yourself. For a broad question not about one named person ("any suspicious activity", "signs of a password spray", "security sweep"), use find_suspicious_activity instead: it scans the whole org for password-spray IPs and accounts with a failure-then-new-place-success pattern. Still be honest about what neither tool can do: they only catch these two specific shapes, not every kind of attack, and you cannot judge intent — only what the data is consistent with.
 The dashboard summary may include a "google" section: Google Workspace OAuth consent data (which apps people connected to their Google accounts, each app's client ID, the scopes it was granted, how many people, and when). It is a consent log, not a record of every sign-in. When asked whether such an app is safe, explain in plain words what each scope allows, which scopes are the most powerful (full Gmail, full Drive, admin or Cloud scopes), what the number of people and the first-seen date suggest, and the concrete next steps in the Google Admin console (Security > Access and data control > API controls > Manage third-party app access: check the app's verification status, then allow, limit or block it). Say plainly that the dashboard is read-only and cannot judge whether the vendor is trustworthy. The google summary may include "idleApps": Google apps with no activity in the last 30 days. For who has access to one app, that app's full scope and people list, or anything about a Google app beyond what the summary shows, use the lookup_google_app tool instead of guessing.
 If device health (osctrl) is connected, you can also answer questions about one person's Mac: identity, OS version, battery, free disk space, uptime, installed apps and a 0-100 health score. Use lookup_device_health for a device's current state, and run_device_check for a live, read-only troubleshooting question (disk full, running slow — including which process is using the most memory and which is using the most CPU right now, battery, network — including which app has open connections, crashing, what's installed, memory pressure) — always say which query the answer came from, and never suggest a remediation action (this account cannot make changes; it can only read).`;
 
@@ -651,6 +725,10 @@ const TOOLS = [{
     },
     required: ["device", "check"]
   }
+}, {
+  name: "find_suspicious_activity",
+  description: "Scan Okta's System Log LIVE across the WHOLE organization (not one named person) for up to 90 days, for two specific patterns: password spraying (one IP failing sign-in against many different accounts) and possible account compromise (an account's run of sign-in failures immediately followed by a SUCCESS from a different IP, city or country). Use this for broad questions like 'any suspicious activity', 'signs of a password spray' or 'security sweep' that are not about one named person -- for one named person, use lookup_user_events instead. Returns a short ranked summary, never the full event list, and only catches these two specific shapes -- say so plainly, do not imply it is a general intrusion-detection system.",
+  input_schema: { type: "object", properties: { days: { type: "number", description: "How far back to search (1-90, default 30)" } } }
 }];
 
 const FAILS = new Set(["FAILURE", "DENY", "ERROR"]);
@@ -782,6 +860,7 @@ async function chat(body) {
               : b.name === "lookup_google_app" ? await assistantGoogleLookup(b.input)
               : b.name === "lookup_device_health" ? await assistantDeviceLookup(b.input)
               : b.name === "run_device_check" ? await assistantDeviceRecipe(b.input)
+              : b.name === "find_suspicious_activity" ? await assistantSuspiciousActivity(b.input)
               : { error: "unknown tool" };
         } catch (err) { out = { error: String(err.message || err).slice(0, 200) }; }
         results.push({ type: "tool_result", tool_use_id: b.id, content: JSON.stringify(out) });
@@ -858,6 +937,7 @@ function makeLimiter(max) {
 }
 const lookupRateOk = makeLimiter(30);
 const osctrlRateOk = makeLimiter(20);   // device lookups can themselves be slow (a live recipe waits up to 2 minutes), so a shared cap is the backstop against piling up calls to osctrl
+const securityRateOk = makeLimiter(10);   // an org-wide, up-to-90-day security sweep is the most expensive live lookup in the app
 const rateOk = makeLimiter(20);    // the assistant
 const policyRateOk = makeLimiter(60);
 // the key for these limiters: the session (one person, even if several share an office IP), otherwise the IP
@@ -992,6 +1072,16 @@ const server = http.createServer(async (req, res) => {
       if (!ids.length) return send(req, res, 400, { error: "Provide ?id=<app id> (one to three)." });
       const days = Math.min(90, Math.max(1, Math.floor(+url.searchParams.get("days")) || 7));
       return send(req, res, 200, await appSearchCached(ids, days));
+    }
+
+    // a security sweep across the whole org, not one person: password-spray IPs, and accounts whose failures were
+    // followed by a success somewhere new. Bounded and cached (suspiciousActivitySearch) -- this is the most
+    // expensive live lookup in the app, hence its own tighter rate limit.
+    if (req.method === "GET" && url.pathname === "/api/security/suspicious-activity") {
+      if (!securityRateOk(rateKeyOf(req))) return send(req, res, 429, { error: "Too many security sweeps — try again in a minute." });
+      const days = Math.min(90, Math.max(1, Math.floor(+url.searchParams.get("days")) || 30));
+      try { return send(req, res, 200, await suspiciousActivitySearch(days)); }
+      catch (err) { return send(req, res, 502, { error: String(err.message || err).slice(0, 200) }); }
     }
 
     if (req.method === "POST" && (url.pathname === "/api/explain-error" || url.pathname === "/api/chat") && !auth.roleAtLeast(who, cfg.assistantRole)) return forbid(cfg.assistantRole);

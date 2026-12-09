@@ -35,6 +35,8 @@ http.createServer((q, r) => {
       r.end(JSON.stringify({ stop_reason: "tool_use", content: [{ type: "tool_use", id: "t4", name: "lookup_device_health", input: { device: "jdoe-mbp" } }] }));
     else if (JSON.stringify(j.messages[0]).includes("run-device-check"))   // ask for a live, read-only device recipe
       r.end(JSON.stringify({ stop_reason: "tool_use", content: [{ type: "tool_use", id: "t5", name: "run_device_check", input: { device: "jdoe-mbp", check: "disk_full" } }] }));
+    else if (JSON.stringify(j.messages[0]).includes("security-sweep"))   // ask for the org-wide suspicious-activity scan
+      r.end(JSON.stringify({ stop_reason: "tool_use", content: [{ type: "tool_use", id: "t6", name: "find_suspicious_activity", input: { days: 7 } }] }));
     else
       r.end(JSON.stringify({ stop_reason: "tool_use", content: [{ type: "tool_use", id: "t1", name: "query_events", input: { app: "ServiceNow", result: "ANY_FAILURE", limit: 2 } }] }));
   });

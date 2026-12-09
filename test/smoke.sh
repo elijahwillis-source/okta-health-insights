@@ -58,12 +58,20 @@ inj() { local a=(); for kv in "$@"; do a+=(--data-urlencode "$kv"); done; curl -
 # a classic compromised-credential shape for the assistant's "lookup-user" target: failures from Russia, then a success from the US
 inj type=user.session.start result=FAILURE reason=INVALID_CREDENTIALS user=user07@example.com country=Russia region=Moscow city=Moscow ip=198.51.100.7 minutesAgo=10
 inj type=user.session.start result=SUCCESS user=user07@example.com country=US region=Texas city=Austin ip=203.0.113.10 minutesAgo=5
+# a classic password-spray shape for the org-wide sweep: one IP failing against several distinct accounts
+inj type=user.session.start result=FAILURE reason=INVALID_CREDENTIALS user=sprayee@example.com distinct=1 n=5 country=Iran region=Tehran city=Tehran ip=198.51.100.66 minutesAgo=12
 R2=$(curl -s $A -XPOST localhost:8099/api/chat -H 'content-type: application/json' \
   -d '{"messages":[{"role":"user","content":"lookup-user please"}],"summary":{},"windowMs":604800000}')
 check "assistant can search a user live"   "totalAboutThisPerson" "$R2"
 check "assistant flags a failure run immediately followed by a success from a new place" "suspiciousPatterns" "$R2"
 check "...naming where the run of failures came from" "Moscow" "$R2"
 check "...and where the success that followed it came from" "Austin" "$R2"
+SEC=$(curl -s $A "localhost:8099/api/security/suspicious-activity?days=7")
+check "org-wide security sweep finds the password-spray IP" "198.51.100.66" "$SEC"
+check "...naming how many distinct accounts it targeted" "distinctAccountsTargeted" "$SEC"
+R6=$(curl -s $A -XPOST localhost:8099/api/chat -H 'content-type: application/json' \
+  -d '{"messages":[{"role":"user","content":"security-sweep please"}],"summary":{},"windowMs":604800000}')
+check "assistant can run the org-wide security sweep" "passwordSprayIndicators" "$R6"
 check "osctrl is reported in /api/status"  true "$(curl -s $A localhost:8099/api/status | jq_ 'j.osctrl&&j.osctrl.configured===true')"
 check "device list"                        "jdoe-mbp.corp.local" "$(curl -s $A localhost:8099/api/osctrl/devices)"
 check "device detail: identity and a health score" true "$(curl -s $A localhost:8099/api/osctrl/devices/jdoe-mbp | jq_ 'j.identity.hostname==="jdoe-mbp.corp.local"&&typeof j.health.score==="number"')"
