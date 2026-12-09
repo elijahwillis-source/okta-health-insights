@@ -475,7 +475,32 @@ async function assistantAppLookup(i) {
     reason, count, people: new Set(r.events.filter(e => ((e.outcome && e.outcome.reason) || e.displayMessage || "(no reason given)") === reason).flatMap(userRefs).map(u => u.toLowerCase().split("@")[0])).size }));
   return { app: names[0], searchedDays: days, errorsFound: r.count, truncatedByLimit: r.truncated, topReasons: reasons,
     topEventTypes: tally(r.events, e => e.eventType).slice(0, 5).map(([type, count]) => ({ type, count })),
-    latest: r.events.slice(0, 10).map(e => ({ time: e.published, result: e.outcome && e.outcome.result, eventType: e.eventType, user: userRefs(e)[0] || null, reason: (e.outcome && e.outcome.reason) || null, ip: e.ip })) };
+    latest: r.events.slice(0, 10).map(e => ({ time: e.published, result: e.outcome && e.outcome.result, eventType: e.eventType, user: userRefs(e)[0] || null, reason: (e.outcome && e.outcome.reason) || null, ip: e.ip, city: e.city, country: e.country })) };
+}
+
+// A classic compromised-credential signature: a run of failed/denied sign-in attempts immediately followed by
+// a SUCCESS from a different IP, city or country. Computed here rather than left for the assistant to notice,
+// because spotting "ten failures, then a success from a new place" by eyeballing up to 90 days of events in a
+// list is exactly the kind of precise, sequential pattern an LLM is unreliable at. `events` must be newest
+// first (as every lookup here returns them) and unfiltered by errors_only, or the SUCCESS rows are missing.
+const SIGNIN_EVENT = /^user\.(session|authentication)\./i;
+function flagSuccessAfterFailures(events) {
+  const chrono = events.slice().reverse();   // oldest to newest, so a run of failures followed by a success reads in time order
+  const flags = []; let streak = [];
+  for (const e of chrono) {
+    if (!SIGNIN_EVENT.test(e.eventType || "")) continue;
+    const res = e.outcome && e.outcome.result;
+    if (FAILS.has(res)) { streak.push(e); continue; }
+    if (res === "SUCCESS" && streak.length) {
+      const placesFailed = new Set(streak.map(f => [f.ip, f.city, f.country].filter(Boolean).join("|")));
+      const placeSucceeded = [e.ip, e.city, e.country].filter(Boolean).join("|");
+      if (placeSucceeded && !placesFailed.has(placeSucceeded)) {
+        flags.push({ failedAttempts: streak.length, failedFrom: [...new Set(streak.map(f => f.city || f.ip).filter(Boolean))], succeededAt: e.published, succeededFrom: { ip: e.ip, city: e.city, country: e.country } });
+      }
+    }
+    streak = [];
+  }
+  return flags;
 }
 
 // the assistant's version: same search, trimmed to what it needs
@@ -489,9 +514,10 @@ async function assistantUserLookup(i) {
   let ev = r.events.filter(e => (e.actor && e.actor.type === "User" ? [e.actor] : []).concat((e.target || []).filter(t => t.type === "User" || t.type === "AppUser"))
     .some(x => (String(x.alternateId || "").toLowerCase().includes(ql)) || (q.includes("@") && String(x.alternateId || "").toLowerCase().split("@")[0] === local) || String(x.displayName || "").toLowerCase().includes(ql)));
   const totalFound = ev.length;
+  const suspiciousPatterns = flagSuccessAfterFailures(ev);   // computed before errors_only strips the SUCCESS rows out
   if (i.errors_only) ev = ev.filter(e => FAILS.has(e.outcome && e.outcome.result));
-  return { searchedDays: days, totalAboutThisPerson: totalFound, shown: Math.min(15, ev.length), truncatedByLimit: r.truncated,
-    events: ev.slice(0, 15).map(e => ({ time: e.published, result: e.outcome && e.outcome.result, eventType: e.eventType, app: appOf(e), reason: (e.outcome && e.outcome.reason) || null, ip: e.ip })) };
+  return { searchedDays: days, totalAboutThisPerson: totalFound, shown: Math.min(15, ev.length), truncatedByLimit: r.truncated, suspiciousPatterns,
+    events: ev.slice(0, 15).map(e => ({ time: e.published, result: e.outcome && e.outcome.result, eventType: e.eventType, app: appOf(e), reason: (e.outcome && e.outcome.reason) || null, ip: e.ip, city: e.city, country: e.country })) };
 }
 
 // find one Google OAuth app by name or client ID, using the same live events the dashboard's Google section is built from
@@ -546,6 +572,7 @@ YOUR VOICE: warm, calm and plain-spoken, like a capable colleague who is happy t
 Be practical and specific: explain the likely root cause, then give ordered steps with exact Admin Console paths (e.g. Applications > Applications > [app] > Provisioning / Assignments; Directory > People; Reports > System Log; Security > Authentication Policies) and relevant System Log eventTypes or filter expressions.
 Apply common knowledge: expired/revoked API tokens or OAuth grants in provisioning; license exhaustion in the target app; duplicate or mismatched attributes (email/username) in the target; group rules failing on missing profile attributes; attribute mapping and Okta Expression Language errors; rate limiting (429); sign-on policy denials; lockouts; import schedules; SCIM errors.
 Use the query_events tool to look at real events before drawing conclusions about specific apps or users. Be honest when the data is insufficient and say what extra data would help. Never invent events. Keep answers concise; use short lists for steps.
+Events carry ip, city and country when Okta reported them. For "is this person's account compromised" or "any suspicious activity" questions about ONE named person, use lookup_user_events over up to 90 days and lead with its suspiciousPatterns field (failures immediately followed by a success from a different place) — that is a stronger signal than anything you would notice by reading the event list yourself. Be upfront about what you cannot see across many accounts at once: you have no way to group failures by IP across the whole org to spot a password-spray pattern, and you cannot judge intent — only what the data is consistent with.
 The dashboard summary may include a "google" section: Google Workspace OAuth consent data (which apps people connected to their Google accounts, each app's client ID, the scopes it was granted, how many people, and when). It is a consent log, not a record of every sign-in. When asked whether such an app is safe, explain in plain words what each scope allows, which scopes are the most powerful (full Gmail, full Drive, admin or Cloud scopes), what the number of people and the first-seen date suggest, and the concrete next steps in the Google Admin console (Security > Access and data control > API controls > Manage third-party app access: check the app's verification status, then allow, limit or block it). Say plainly that the dashboard is read-only and cannot judge whether the vendor is trustworthy. The google summary may include "idleApps": Google apps with no activity in the last 30 days. For who has access to one app, that app's full scope and people list, or anything about a Google app beyond what the summary shows, use the lookup_google_app tool instead of guessing.
 If device health (osctrl) is connected, you can also answer questions about one person's Mac: identity, OS version, battery, free disk space, uptime, installed apps and a 0-100 health score. Use lookup_device_health for a device's current state, and run_device_check for a live, read-only troubleshooting question (disk full, running slow — including which process is using the most memory and which is using the most CPU right now, battery, network — including which app has open connections, crashing, what's installed, memory pressure) — always say which query the answer came from, and never suggest a remediation action (this account cannot make changes; it can only read).`;
 
@@ -560,7 +587,7 @@ Then ONE closing sentence offering to check how widespread it is.`;
 
 const TOOLS = [{
   name: "query_events",
-  description: "Search the live Okta System Log events held by the dashboard. Returns up to 15 most recent matches (time, result, eventType, app, user, reason) plus the total match count.",
+  description: "Search the live Okta System Log events held by the dashboard. Returns up to 15 most recent matches (time, result, eventType, app, user, reason, ip, city, country) plus the total match count.",
   input_schema: {
     type: "object",
     properties: {
@@ -585,7 +612,7 @@ const TOOLS = [{
   }
 }, {
   name: "lookup_user_events",
-  description: "Search Okta's System Log LIVE for one person (email, username or name) over the last N days (default 7, max 90). Prefer this for any question about a specific user: it reaches events the dashboard has not loaded. Returns up to 15 most recent events about that person, newest first, plus how many were found.",
+  description: "Search Okta's System Log LIVE for one person (email, username or name) over the last N days (default 7, max 90). Prefer this for any question about a specific user: it reaches events the dashboard has not loaded. Returns up to 15 most recent events about that person (each with its ip, city, country), plus how many were found, plus suspiciousPatterns: a server-computed list of times a run of sign-in failures was immediately followed by a SUCCESS from a different place — the strongest single signal of a compromised credential. Trust this field over eyeballing the event list yourself.",
   input_schema: {
     type: "object",
     properties: {
@@ -678,7 +705,7 @@ function queryEvents(i, windowMs) {
     hits.push(e);
   }
   const lim = Math.min(15, Math.max(1, +i.limit || 10));
-  return { totalMatches: hits.length, events: hits.slice(0, lim).map(e => ({ time: e.published, result: e.outcome && e.outcome.result, eventType: e.eventType, app: appOf(e), user: userOf(e), reason: (e.outcome && e.outcome.reason) || null })) };
+  return { totalMatches: hits.length, events: hits.slice(0, lim).map(e => ({ time: e.published, result: e.outcome && e.outcome.result, eventType: e.eventType, app: appOf(e), user: userOf(e), reason: (e.outcome && e.outcome.reason) || null, ip: e.ip, city: e.city, country: e.country })) };
 }
 
 /* --------------------------------------------------------- explain one error */

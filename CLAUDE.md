@@ -35,7 +35,7 @@ node test/alerts-unit.js | tail -1                 # the shared alert checks and
 node test/osctrl-unit.js | tail -1                 # device health score logic, plus the client against a mock osctrl server
 bash test/smoke-alerts.sh | tail -1                # shared alerts on the server with sign-in on, routed to Slack; about 6 minutes, run it detached
 bash test/smoke-geo.sh | tail -1                   # location alerts and Slack end to end; takes 2 to 5 minutes, so run it detached if your tool has a time limit
-# baseline on the current main: 84, 149, 68, 32, 26, 11 passed; google-load prints PASS lines (34, no FAIL); geo-unit 73; smoke-geo 73; alerts-unit 45; smoke-alerts 36; osctrl-unit 56
+# baseline on the current main: 86, 149, 68, 32, 26, 11 passed; google-load prints PASS lines (34, no FAIL); geo-unit 73; smoke-geo 73; alerts-unit 45; smoke-alerts 36; osctrl-unit 56
 # the suites share fixed ports (4010 and others), so run them one after another, never at the same time
 
 # syntax check, including the page's inline script
@@ -69,6 +69,7 @@ The older UI tests lived outside the repo and were lost: see "Rebuild the browse
 - **Iris** (the assistant): her voice is `SYSTEM` in `server.js`. The Explain buttons use `focus: true`: the server swaps in `FOCUS_RULES`, drops the dashboard
   summary, allows only the `lookup_user_events` tool and refuses the rest. The page builds the one-event question in `eventBrief()`. Follow-up questions are normal.
   The panel width is fixed (a third of the window, 340 to 640 px, the app keeps at least 420 px): there are no resize controls on purpose.
+  Events carry `ip`/`city`/`country` (from `slim()`'s `client.geographicalContext`) through `queryEvents`, `assistantUserLookup` and `assistantAppLookup` alike. `assistantUserLookup` also computes `suspiciousPatterns` (`flagSuccessAfterFailures` in `server.js`): a run of sign-in failures immediately followed by a SUCCESS from a different ip/city/country, the strongest single signal of a compromised credential — the `SYSTEM` prompt tells Iris to trust this field over reading the event list herself. There is still no org-wide, cross-account version of this (grouping failures by IP across every user over 90 days, to catch a password-spray campaign): every lookup tool is scoped to one named user or app, on purpose, since an unscoped 90-day pull across the whole org would need its own design (how much data, how it's aggregated, what counts as "suspicious") before it's worth building — don't bolt it onto `query_events`/`assistantUserLookup` without that.
 - **Failure rate** = failed/denied events ÷ all events in the window, so it is the share of *log events*, not of sign-ins. Do not describe it as a sign-in success rate.
 - **Location alerts are worked out on the server** (`geo.js`, called from `onFresh` in `server.js` for newly arrived events only), not in the page. Only events newer than `GEO_MAX_AGE_MINUTES` (30) count and each is looked at once
   (remembered on disk), so a restart or redeploy never replays history as news. The older alert rules (spike, new error, silent, Google) are still worked out in each browser; moving them to the server is an open item.

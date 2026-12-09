@@ -54,9 +54,16 @@ R=$(curl -s $A -XPOST localhost:8099/api/chat -H 'content-type: application/json
   -d '{"messages":[{"role":"user","content":"why is servicenow failing"}],"summary":{},"windowMs":604800000}')
 check "assistant runs tool loop"   "TOOL RESULT SEEN" "$R"
 check "assistant tool found data"  "totalMatches" "$R"
+inj() { local a=(); for kv in "$@"; do a+=(--data-urlencode "$kv"); done; curl -s -G "http://localhost:4010/_inject" "${a[@]}" >/dev/null; }
+# a classic compromised-credential shape for the assistant's "lookup-user" target: failures from Russia, then a success from the US
+inj type=user.session.start result=FAILURE reason=INVALID_CREDENTIALS user=user07@example.com country=Russia region=Moscow city=Moscow ip=198.51.100.7 minutesAgo=10
+inj type=user.session.start result=SUCCESS user=user07@example.com country=US region=Texas city=Austin ip=203.0.113.10 minutesAgo=5
 R2=$(curl -s $A -XPOST localhost:8099/api/chat -H 'content-type: application/json' \
   -d '{"messages":[{"role":"user","content":"lookup-user please"}],"summary":{},"windowMs":604800000}')
 check "assistant can search a user live"   "totalAboutThisPerson" "$R2"
+check "assistant flags a failure run immediately followed by a success from a new place" "suspiciousPatterns" "$R2"
+check "...naming where the run of failures came from" "Moscow" "$R2"
+check "...and where the success that followed it came from" "Austin" "$R2"
 check "osctrl is reported in /api/status"  true "$(curl -s $A localhost:8099/api/status | jq_ 'j.osctrl&&j.osctrl.configured===true')"
 check "device list"                        "jdoe-mbp.corp.local" "$(curl -s $A localhost:8099/api/osctrl/devices)"
 check "device detail: identity and a health score" true "$(curl -s $A localhost:8099/api/osctrl/devices/jdoe-mbp | jq_ 'j.identity.hostname==="jdoe-mbp.corp.local"&&typeof j.health.score==="number"')"
