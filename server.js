@@ -965,12 +965,20 @@ const BRAND = {
   "/favicon.svg": ["sightline-mark.svg", "image/svg+xml"], "/favicon-32.png": ["favicon-32.png", "image/png"], "/favicon.ico": ["favicon-32.png", "image/png"],
   "/apple-touch-icon.png": ["apple-touch-icon.png", "image/png"]
 };
+// the page's typeface (IBM Plex, SIL Open Font License, see public/fonts/LICENSE.txt): public too, and also a fixed list
+const FONTS = new Set(["IBMPlexSans-Regular.woff2", "IBMPlexSans-Medium.woff2", "IBMPlexSans-SemiBold.woff2", "IBMPlexMono-Regular.woff2", "IBMPlexMono-Medium.woff2"]);
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, "http://x");
     if (url.pathname === "/healthz") return send(req, res, 200, { ok: true });
     if ((req.method === "GET" || req.method === "HEAD") && BRAND[url.pathname]) {
       try { const [f, type] = BRAND[url.pathname]; const buf = fs.readFileSync(path.join(__dirname, "public", "brand", f)); res.writeHead(200, { ...SEC_HEADERS, "content-type": type, "content-length": buf.length, "cache-control": "public, max-age=86400" }); return res.end(req.method === "HEAD" ? undefined : buf); }
+      catch { res.writeHead(404, SEC_HEADERS); return res.end(); }
+    }
+    if ((req.method === "GET" || req.method === "HEAD") && url.pathname.startsWith("/fonts/")) {
+      const f = url.pathname.slice(7);
+      if (!FONTS.has(f)) { res.writeHead(404, SEC_HEADERS); return res.end(); }
+      try { const buf = fs.readFileSync(path.join(__dirname, "public", "fonts", f)); res.writeHead(200, { ...SEC_HEADERS, "content-type": "font/woff2", "content-length": buf.length, "cache-control": "public, max-age=604800" }); return res.end(req.method === "HEAD" ? undefined : buf); }
       catch { res.writeHead(404, SEC_HEADERS); return res.end(); }
     }
     if (await auth.handle(req, res, url)) return;                                                    // /login /callback /logout /logged-out
