@@ -47,7 +47,7 @@ sleep 20
 AFTER=$(curl -s $A localhost:8099/api/status | jq_ 'j.eventCount')
 check "incremental polling adds events" true "$([ "$AFTER" -gt "$BEFORE" ] && echo true || echo false)"
 
-SINCE=$(( $(date +%s%3N) - 120000 ))
+SINCE=$(( $(node -e "console.log(Date.now())") - 120000 ))
 check "since filter narrows results" true "$(curl -s $A "localhost:8099/api/events?since=$SINCE" | jq_ 'j.events.length<j.total')"
 
 R=$(curl -s $A -XPOST localhost:8099/api/chat -H 'content-type: application/json' \

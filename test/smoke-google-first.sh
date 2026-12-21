@@ -13,9 +13,9 @@ node test/mock-okta.js >/dev/null 2>&1 & PIDS+=($!)
 for _ in $(seq 1 60); do [ -s /tmp/first-key.json ] && curl -s localhost:4047/_stats >/dev/null && break; sleep 0.5; done
 RAW=$(curl -s localhost:4047/_stats | jq_ 'j.total'); echo "(the fake Google holds $RAW raw events, 60,000 of them in the last 5 hours)"
 ( export OKTA_ORG_URL=http://localhost:4010 OKTA_API_TOKEN=t GOOGLE_ADMIN_EMAIL=admin@example.com GOOGLE_POLL_SECONDS=300 GOOGLE_CATCHUP_DELAY_MS=20 GOOGLE_REQUEST_DELAY_MS=0 GOOGLE_LOOKBACK_DAYS=30 PORT=8047 DATA_DIR=$D GOOGLE_API_BASE=http://localhost:4047 GOOGLE_SA_KEY="$(cat /tmp/first-key.json)"; exec node server.js >/tmp/first-server.log 2>&1 ) & PIDS+=($!)
-S=$(date +%s%N); t_any=""; t_grant=""; mid=""
+S=$(node -e "console.log(Date.now())"); t_any=""; t_grant=""; mid=""
 for i in $(seq 1 40); do sleep 0.25
-  r=$(curl -s "localhost:8047/api/google/events?after=0" | node -e 'try{const j=JSON.parse(require("fs").readFileSync(0)); const act=j.events.filter(e=>e.type==="activity"); console.log(j.events.length+" "+j.events.filter(e=>e.type==="authorize").length+" "+act.reduce((n,e)=>n+(e.count||1),0)+" "+(act.length? Math.round((Date.now()-Math.max(...act.map(e=>e.time)))/6e4):-1))}catch(e){console.log("0 0 0 -1")}'); set -- $r; t=$(( ($(date +%s%N)-S)/1000000 ))
+  r=$(curl -s "localhost:8047/api/google/events?after=0" | node -e 'try{const j=JSON.parse(require("fs").readFileSync(0)); const act=j.events.filter(e=>e.type==="activity"); console.log(j.events.length+" "+j.events.filter(e=>e.type==="authorize").length+" "+act.reduce((n,e)=>n+(e.count||1),0)+" "+(act.length? Math.round((Date.now()-Math.max(...act.map(e=>e.time)))/6e4):-1))}catch(e){console.log("0 0 0 -1")}'); set -- $r; t=$(( ($(node -e "console.log(Date.now())")-S) ))
   [ -z "$t_any" ] && [ "$1" -gt 0 ] && t_any=$t; [ -z "$t_grant" ] && [ "$2" -gt 0 ] && t_grant=$t
   if [ -z "$mid" ] && [ "$3" -gt 0 ] && [ "$3" -lt 50000 ]; then mid="$3 $4"; fi
   [ -n "$t_grant" ] && [ -n "$mid" ] && break

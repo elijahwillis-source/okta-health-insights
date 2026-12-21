@@ -37,7 +37,7 @@ N1=$(echo "$GE" | jq_ 'j.total'); sleep 11
 check "google: re-reading the same hours does not duplicate" "$N1" "$(curl -s localhost:8095/api/google/events | jq_ 'j.total')"
 curl -s "localhost:4030/_add?app=cal&user=user41@example.com&min=0" >/dev/null; sleep 11
 check "google: a new event shows up on the next check"      true "$(curl -s localhost:8095/api/google/events | jq_ "j.total===$N1+1")"
-check "google: since= returns only newer events"            true "$(curl -s "localhost:8095/api/google/events?since=$(( $(date +%s%3N) - 60000 ))" | jq_ 'j.events.length>=1&&j.events.length<j.total')"
+check "google: since= returns only newer events"            true "$(curl -s "localhost:8095/api/google/events?since=$(( $(node -e "console.log(Date.now())") - 60000 ))" | jq_ 'j.events.length>=1&&j.events.length<j.total')"
 check "google: the key is never exposed"                    false "$(curl -s localhost:8095/api/status | jq_ 'JSON.stringify(j).includes("BEGIN PRIVATE KEY")')"
 check "google: nor in the events endpoint"                  false "$(curl -s localhost:8095/api/google/events | jq_ 'JSON.stringify(j).includes("PRIVATE KEY")')"
 # wrong admin -> a clear next step, and the server keeps running
@@ -70,7 +70,7 @@ check "google: not configured -> events endpoint is 404"     404 "$(code $A loca
   OKTA_ORG_URL=http://localhost:4010 OKTA_API_TOKEN=test PORT=8092 exec node server.js >/tmp/smoke-server-google4.log 2>&1 ) & PIDS+=($!)
 sleep 3; GK=$(curl -s localhost:8092/api/status | jq_ 'JSON.stringify(j.google)')
 check "google: a wrong key file is explained, no crash"      "service account key file" "$GK"
-check "google: base64-encoded keys work too"                 true "$( ( export GOOGLE_SA_KEY="$(base64 -w0 /tmp/smoke-gkey.json)" GOOGLE_ADMIN_EMAIL=admin@example.com; node -e 'const {loadKey}=require("./google");const k=loadKey(process.env.GOOGLE_SA_KEY);console.log(!!(k&&k.email&&k.key.includes("BEGIN PRIVATE KEY")))' ) )"
+check "google: base64-encoded keys work too"                 true "$( ( export GOOGLE_SA_KEY="$(base64 < /tmp/smoke-gkey.json | tr -d "\n")" GOOGLE_ADMIN_EMAIL=admin@example.com; node -e 'const {loadKey}=require("./google");const k=loadKey(process.env.GOOGLE_SA_KEY);console.log(!!(k&&k.email&&k.key.includes("BEGIN PRIVATE KEY")))' ) )"
 
 # only one of the two set -> which one is missing; both empty (a copied .env.example) -> simply off
 ( export GOOGLE_SA_KEY="$(cat /tmp/smoke-gkey.json)" GOOGLE_ADMIN_EMAIL=""
