@@ -454,6 +454,11 @@ a.kpi{display:block;color:inherit;text-decoration:none}
 #userTbl td:last-child,#userTbl th:last-child{white-space:nowrap}
 .rowact button{color:var(--muted)}tr:hover .rowact button,.rowact button:focus-visible{color:var(--text2)}
 .icard{grid-template-rows:1fr auto}.icard .icfoot{align-self:end}
+.vs{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.uchev::before{content:"";display:inline-block;width:5px;height:5px;border:solid currentColor;border-width:1.5px 1.5px 0 0;transform:rotate(45deg);margin:0 0 2px 2px}
+#asof{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.rowact button{padding:0 8px;line-height:20px}
+button.primary:disabled{background:var(--surface2);border-color:var(--border);color:var(--muted);opacity:1}
 </style>
 </head>
 <body>
@@ -552,7 +557,7 @@ a.kpi{display:block;color:inherit;text-decoration:none}
       </section>
 
       <section class="view" id="view-errors" data-view="errors" hidden>
-        <div class="vhead"><div><p class="vs">Every failed, denied or errored event in the window</p></div></div>
+        <p class="vs">Every failed, denied or errored event in the window</p>
         <div class="fbar" data-fbar="full" data-fscope="errors"></div>
         <div class="card" id="errView"></div>
       </section>
@@ -568,7 +573,7 @@ a.kpi{display:block;color:inherit;text-decoration:none}
           </label></div>
     <div class="card" id="appLookup">
       <h2>App lookup</h2>
-      <p class="hint">Every error an app has produced, with the reasons and who is affected. Picking an app in the list below opens it here.</p>
+      <p class="hint">Every error an app has produced, with the reasons and who is affected.</p>
       <div class="ulrow"><input type="text" id="asearch" placeholder="Search an app, e.g. Salesforce" autocomplete="off" list="alist"><datalist id="alist"></datalist><button id="ago" class="primary">Look up</button></div>
       <div class="fbar" data-fbar="lookup" data-fscope="app"></div>
       <div id="aresult"></div>
@@ -587,10 +592,10 @@ a.kpi{display:block;color:inherit;text-decoration:none}
       </section>
 
       <section class="view" id="view-people" data-view="people" hidden>
-        <div class="vhead"><div><p class="vs">Who is hitting errors, what each one means and how to fix it</p></div></div>
+        <p class="vs">Who is hitting errors, what each one means and how to fix it</p>
         <div class="card" id="userLookup">
       <h2>Find a person</h2>
-      <p class="hint">Type a name or email and pick the person. You get their failed sign-ins, assignment and provisioning errors, AD failures and connected Google apps. Logins that share the part before the @ count as one person.</p>
+      <p class="hint">Type a name or email and pick the person. You get their failed sign-ins, assignment and provisioning errors, AD failures and connected Google apps.</p>
       <div class="ulrow"><input type="text" id="usearch" placeholder="Search a person, e.g. jane.doe@company.com" autocomplete="off"><button id="ugo" class="primary">Look up</button><button id="uclear" class="ghost" type="button">Clear</button></div>
       <div id="usuggest" class="usuggest" hidden></div>
       <div class="fbar" data-fbar="lookup" data-fscope="person"></div>
@@ -617,7 +622,7 @@ a.kpi{display:block;color:inherit;text-decoration:none}
 
       <section class="view" id="view-alerts" data-view="alerts" hidden>
         <div class="vhead"><div><p class="vs">Choose what you want to be told about</p></div><div id="alertsTools"></div></div>
-        <div class="alertgrid"><div class="card"><h2>Your alerts</h2><p class="hint">What you want to be told about. You start with none.</p><div id="rulesNote"></div><div id="rulesList"></div></div>
+        <div class="alertgrid"><div class="card"><h2>Your alerts</h2><div id="rulesNote"></div><div id="rulesList"></div></div>
         <div class="card"><h2>Notifications</h2><div id="notifFeed"></div></div></div>
       </section>
 
@@ -1045,9 +1050,9 @@ function renderSecuritySignals(){
   if(S.sec.loading&&!d){ el.innerHTML=head+'<div class="empty">Scanning the System Log live, this can take a little while for 90 days.</div>'; return; }
   if(d&&!spray.length&&!comp.length){ el.innerHTML=head+'<div class="empty">'+esc(d.note||"Nothing found in this window.")+'</div>'; return; }
   const sprayRows=spray.map((s,i)=>{ const open=S.idKind==="spray"&&S.idKey===String(i);
-    return '<tr class="urow'+(open?" open":"")+'" data-secspray="'+i+'" tabindex="0" role="button" aria-expanded="'+open+'"><td><span class="uchev" aria-hidden="true">▸</span>'+esc(s.ip)+'</td><td>'+esc([s.city,s.country].filter(Boolean).join(", ")||"—")+'</td><td><span class="rk high">'+s.distinctAccountsTargeted+' accounts</span></td><td>'+fmtN(s.totalFailures)+' failures</td></tr>'; }).join("");
+    return '<tr class="urow'+(open?" open":"")+'" data-secspray="'+i+'" tabindex="0" role="button" aria-expanded="'+open+'"><td><span class="uchev" aria-hidden="true"></span>'+esc(s.ip)+'</td><td>'+esc([s.city,s.country].filter(Boolean).join(", ")||"—")+'</td><td><span class="rk high">'+s.distinctAccountsTargeted+' accounts</span></td><td>'+fmtN(s.totalFailures)+' failures</td></tr>'; }).join("");
   const compRows=comp.map((c,i)=>{ const open=S.idKind==="compromise"&&S.idKey===String(i);
-    return '<tr class="urow'+(open?" open":"")+'" data-seccomp="'+i+'" tabindex="0" role="button" aria-expanded="'+open+'"><td><span class="uchev" aria-hidden="true">▸</span>'+esc(c.user)+'</td><td>'+c.patterns.length+' pattern'+(c.patterns.length===1?"":"s")+'</td></tr>'; }).join("");
+    return '<tr class="urow'+(open?" open":"")+'" data-seccomp="'+i+'" tabindex="0" role="button" aria-expanded="'+open+'"><td><span class="uchev" aria-hidden="true"></span>'+esc(c.user)+'</td><td>'+c.patterns.length+' pattern'+(c.patterns.length===1?"":"s")+'</td></tr>'; }).join("");
   el.innerHTML=head+
     (spray.length? '<div class="gsec"><b>Possible password spray ('+spray.length+')</b><div class="scroll"><table><tr><th>IP</th><th>Location</th><th>Accounts targeted</th><th>Failures</th></tr>'+sprayRows+'</table></div></div>' : "")+
     (comp.length? '<div class="gsec"><b>Possible account compromise ('+comp.length+')</b><div class="scroll"><table><tr><th>Account</th><th></th></tr>'+compRows+'</table></div></div>' : "");
@@ -1232,7 +1237,7 @@ function renderUsersTable(C){
   const th=(k,label)=>'<th class="sortable" data-usort="'+k+'" tabindex="0" role="button" aria-sort="'+(us.key===k? (us.dir==="asc"?"ascending":"descending") : "none")+'" title="Sort by '+label.toLowerCase()+'">'+label+(us.key===k? '<span class="sarrow" aria-hidden="true">'+(us.dir==="asc"?"▲":"▼")+'</span>' : "")+'</th>';
   el.innerHTML='<tr>'+th("user","User")+th("errors","Errors")+th("apps","Apps")+th("reason","Most common reason")+th("last","Last")+'</tr>'+users.slice(0,cap).map(u=>{
     const open=S.idKind==="user"&&S.idKey===u.user, apps=top(u.apps,3).map(x=>esc(x[0])).join(", ")||"—", r=top(u.reasons,1)[0];
-    return '<tr class="urow'+(open?" open":"")+'" data-u="'+esc(u.user)+'" tabindex="0" role="button" aria-expanded="'+open+'"><td><span class="uchev" aria-hidden="true">▸</span>'+esc(u.user)+'</td><td><span class="pill f">'+u.n+'</span></td><td>'+apps+'</td><td>'+esc(r?normErr(r[0]).slice(0,160)+(normErr(r[0]).length>160?"…":""):"")+'</td><td>'+ago(S.ref-u.last)+'</td></tr>'; }).join("")+(users.length>15? '<tr class="umore"><td colspan="5">Showing '+Math.min(cap,users.length)+' of '+users.length+', '+(cap<users.length? '<button type="button" class="ghost" data-umore="1">Show '+Math.min(25,users.length-cap)+' more</button> ' : "")+(cap>15? '<button type="button" class="ghost" data-uless="1">Show fewer</button>' : "")+'</td></tr>' : "");
+    return '<tr class="urow'+(open?" open":"")+'" data-u="'+esc(u.user)+'" tabindex="0" role="button" aria-expanded="'+open+'"><td><span class="uchev" aria-hidden="true"></span>'+esc(u.user)+'</td><td><span class="pill f">'+u.n+'</span></td><td>'+apps+'</td><td>'+esc(r?normErr(r[0]).slice(0,160)+(normErr(r[0]).length>160?"…":""):"")+'</td><td>'+ago(S.ref-u.last)+'</td></tr>'; }).join("")+(users.length>15? '<tr class="umore"><td colspan="5">Showing '+Math.min(cap,users.length)+' of '+users.length+', '+(cap<users.length? '<button type="button" class="ghost" data-umore="1">Show '+Math.min(25,users.length-cap)+' more</button> ' : "")+(cap>15? '<button type="button" class="ghost" data-uless="1">Show fewer</button>' : "")+'</td></tr>' : "");
   if(S.idKind==="user"&&S.idKey) renderUserDrawerBody(S.idKey);        // keep the open drawer's content fresh, same data this table just used
 }
 // Builds the drawer body for one person's errors, and (re)populates S.xerr (key = error index, since only one
@@ -1342,7 +1347,7 @@ function renderFilterBars(force){
       '<div class="fb-row">'+(sc!=="app"? '<input class="fin" data-ff="app" list="fbApps" placeholder="Add an app…" autocomplete="off" aria-label="Filter by app">' : '')+'<input class="fin" data-ff="include" placeholder="Reason contains…" value="'+esc(f.include||"")+'" aria-label="Reason contains">'+
       '<input class="fin" data-ff="exclude" placeholder="Hide errors containing… (comma separated)" value="'+esc(f.exclude||"")+'" aria-label="Hide errors containing">'+((sc==="errors"||sc==="app")? '<input class="fin" data-ff="person" placeholder="Person…" value="'+esc(f.person||"")+'" aria-label="Filter by person">' : '')+'</div>'+
       '<div class="fb-row">'+(full? '<span class="fb-active" data-chips>'+(on? filterChips(f) : "No filters on")+'</span>' : '<span class="fb-active"></span>')+'<span class="spacer"></span><button type="button" class="ghost" data-fa="clear"'+(on?"":" disabled")+'>Clear all</button>'+(lookup? '' : '<button type="button" class="primary" data-fa="alert"'+(on?"":" disabled")+'>Create an alert from this</button>')+'</div>';
-    const note='<div class="fb-note">'+(lookup? "These filters only change the results below, and reset when you look up something else." : sc==="errors"? "These filters only affect this page. The Overview and People pages have their own." : "These filters affect the Overview and People pages. The Errors page has its own.")+'</div>';
+    const note='<div class="fb-note">'+(lookup? "These filters only change the results below, and reset when you look up something else." : sc==="errors"? "These filters only affect this page." : "These filters affect the Overview and People pages. The Errors page has its own.")+'</div>';
     host.innerHTML=('<div class="fb">'+head+body+(open? note : "")+'</div>').replace(/ data-(fc|fx|fa|ff)=/g,' data-fs="'+sc+'" data-$1=');       // every control knows which filter set it belongs to
   });
   if(dl&&C){ dl.innerHTML=top(countBy(C.failsAll||[],appOf),80).map(([a])=>'<option value="'+esc(a)+'"></option>').join(""); }
@@ -1938,7 +1943,7 @@ function renderStatus(C,items){
   const bad=items.filter(i=>i.sev==="bad").length, warn=items.filter(i=>i.sev==="warn").length, rate=C.win.length? C.fails.length/C.win.length*100 : 0;
   let cls="ok", head="All clear";
   if(!S.events.length){ cls="wait"; head= S.live? "Waiting for the first events" : "No data loaded yet"; }
-  else if(bad){ cls="bad"; head= bad===1? "1 problem needs attention" : bad+" problems need attention"; }
+  else if(bad){ cls="bad"; head= (bad===1? "1 problem needs attention" : bad+" problems need attention")+(warn? ", "+warn+" more to watch" : ""); }
   else if(warn){ cls="warn"; head= warn===1? "1 thing to keep an eye on" : warn+" things to keep an eye on"; }
   else if(S.catchingUp){ cls="wait"; head="Loading Okta history"; }
   h.className="ovstatus "+cls; h.textContent=head;
@@ -2732,7 +2737,7 @@ function openGoogleDrawer(key){
 }
 function googleRow(a){
   const open=S.idKind==="app"&&S.idKey===a.key, sc=[...a.scopes].sort((x,y)=>RISK_RANK[scopeInfo(y).risk]-RISK_RANK[scopeInfo(x).risk]);
-  return '<tr class="urow'+(open?" open":"")+'" data-gk="'+esc(a.key)+'" tabindex="0" role="button" aria-expanded="'+open+'"><td><span class="uchev" aria-hidden="true">▸</span>'+esc(a.name)+(gIsNew(a)?'<span class="gnew">NEW</span>':"")+approvalBadge(a)+'</td><td><span class="rk '+a.riskName+'">'+esc(RISK_TEXT[a.riskName])+'</span></td><td>'+sc.slice(0,3).map(scopeChip).join("")+(sc.length>3?'<span class="gsub">+'+(sc.length-3)+' more</span>':"")+'</td><td>'+fmtN(a.people.length)+(!a.people.length&&a.calls? '<span class="tiny" title="The app made API calls on someone\'s behalf, but their consent is older than the part of the log that was read">in use</span>' : "")+'</td><td>'+esc(ago(S.ref-a.first))+'</td><td>'+esc(ago(S.ref-a.last))+'</td></tr>';
+  return '<tr class="urow'+(open?" open":"")+'" data-gk="'+esc(a.key)+'" tabindex="0" role="button" aria-expanded="'+open+'"><td><span class="uchev" aria-hidden="true"></span>'+esc(a.name)+(gIsNew(a)?'<span class="gnew">NEW</span>':"")+approvalBadge(a)+'</td><td><span class="rk '+a.riskName+'">'+esc(RISK_TEXT[a.riskName])+'</span></td><td>'+sc.slice(0,3).map(scopeChip).join("")+(sc.length>3?'<span class="gsub">+'+(sc.length-3)+' more</span>':"")+'</td><td>'+fmtN(a.people.length)+(!a.people.length&&a.calls? '<span class="tiny" title="The app made API calls on someone\'s behalf, but their consent is older than the part of the log that was read">in use</span>' : "")+'</td><td>'+esc(ago(S.ref-a.first))+'</td><td>'+esc(ago(S.ref-a.last))+'</td></tr>';
 }
 $("#googleView").addEventListener("click",ev=>{
   const sh=ev.target.closest("th[data-gsort]"); if(sh){ setGoogleSort(sh.dataset.gsort); return; }
@@ -2850,7 +2855,7 @@ function renderDevicesView(auto){
   const list=S.d.list||[], q=esc(S.d.q||"");
   const rows=list.map(d=>{
     const key=d.hostname||d.serial||d.uuid, open=S.idKind==="device"&&S.idKey===key, band=d.healthBand||"monitor";
-    return '<tr class="urow'+(open?" open":"")+'" data-dk="'+esc(key)+'" tabindex="0" role="button" aria-expanded="'+open+'"><td><span class="uchev" aria-hidden="true">▸</span>'+esc(d.hostname||"(no hostname)")+'</td><td class="mono">'+esc(d.serial||"—")+'</td><td>'+esc(d.platformVersion||"—")+'</td><td>'+(d.lastSeen?esc(ago(S.ref-Date.parse(d.lastSeen))):"—")+'</td><td><span class="rk '+D_BAND_RK[band]+'">'+(d.healthScore==null?"—":d.healthScore)+', '+D_BAND_TEXT[band]+'</span></td></tr>'; }).join("");
+    return '<tr class="urow'+(open?" open":"")+'" data-dk="'+esc(key)+'" tabindex="0" role="button" aria-expanded="'+open+'"><td><span class="uchev" aria-hidden="true"></span>'+esc(d.hostname||"(no hostname)")+'</td><td class="mono">'+esc(d.serial||"—")+'</td><td>'+esc(d.platformVersion||"—")+'</td><td>'+(d.lastSeen?esc(ago(S.ref-Date.parse(d.lastSeen))):"—")+'</td><td><span class="rk '+D_BAND_RK[band]+'">'+(d.healthScore==null?"—":d.healthScore)+', '+D_BAND_TEXT[band]+'</span></td></tr>'; }).join("");
   el.innerHTML = (S.d.error? '<div class="gwarn"><b>Device health problem:</b> '+esc(S.d.error)+'</div>':"")+
     '<div class="card"><h2>Devices</h2><p class="hint">Click a device for the full picture: OS, agent, battery, storage, uptime and installed apps.</p>'+
     '<div class="ulrow"><input type="text" id="dsearch" placeholder="Search a hostname, serial or device name…" autocomplete="off" value="'+q+'"></div>'+
