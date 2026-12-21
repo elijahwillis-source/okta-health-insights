@@ -24,10 +24,11 @@ let pass = 0, fail = 0; const ok = (n, c, x) => { console.log((c ? "PASS  " : "F
   const ev = await page.locator("#view-errors").innerText();
   ok("... and the errors are sorted into categories, which can be used to filter", /Sign-in & password|Provisioning & assignment|Token & OAuth|Access denied|Other/.test(ev), ev.slice(0, 160));
   await go("people"); await page.waitForSelector("#userTbl tr.urow", { timeout: 30000 });
-  ok("People: people with errors are listed, and a row opens", await page.locator("#userTbl tr.urow").count() > 0 && (await page.locator("#userTbl tr.urow").first().click(), await page.waitForTimeout(500), await page.locator("#userTbl [data-askerr]").count()) > 0);
+  ok("People: people with errors are listed, and a row opens the detail drawer", await page.locator("#userTbl tr.urow").count() > 0 && (await page.locator("#userTbl tr.urow").first().click(), await page.waitForTimeout(500), await page.locator("#itemDrawer.open #idBody [data-askerr]").count()) > 0);
+  await page.keyboard.press("Escape").catch(() => {});
   const apps = await go("apps"); ok("Apps: the page shows apps and their status", /Active|Quiet|Silent|Waiting/.test(apps) && apps.length > 100);
   const g = await go("google"); ok("Google OAuth: with no Google settings it explains how to connect", /connect|GOOGLE_SA_KEY|service account/i.test(g), g.slice(0, 120));
-  const dv = await go("devices"); ok("Device health: the under-construction page", /Coming at the end of the year/.test(dv));
+  const dv = await go("devices"); ok("Device health: with no osctrl settings it explains how to connect", /Connect osctrl/.test(dv) && /OSCTRL_API_URL/.test(dv), dv.slice(0, 120));
   const po = await go("policy"); ok("Policy: opens", /Known errors|Policy/i.test(po) && po.length > 80);
   const se = await go("settings"); ok("Data & settings: opens", se.length > 80);
   const ig = await go("integrations"); ok("Integrations: opens", /Notifications/.test(ig) && /Data sources/.test(ig));
