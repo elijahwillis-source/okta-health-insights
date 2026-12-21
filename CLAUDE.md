@@ -21,6 +21,7 @@ one HTML file for the whole UI. Deployed on Coolify at https://sightline.coolify
 | `google.js` | Google loader: service account with domain-wide delegation, Reports API token audit, newest first |
 | `osctrl.js` | osctrl client (read-only service account): node/device lookup, scheduled-query results for the Device Health score, the six on-demand troubleshooting recipes |
 | `public/index.html` | The entire UI: one inline `<script>`, all CSS, inline SVG (Iris faces, logo) |
+| `public/hairline.js` | The line drawing on the Overview's "Nothing needs attention" card: the MIT engine of `@lucasmarkes/hairline`, unchanged, plus one figure (`catalog`, six empty drawers). Defines `window.HL` and `window.HLFIGS` only; the page mounts it once (`hlCatalog`) and moves the node between redraws |
 | `test/` | Mock services and seven server test suites (below) |
 
 Runtime data lives in `DATA_DIR` (`/app/data`, a persistent volume): `policy.json`, `audit.jsonl`, `audit-log.jsonl`, `sessions.json`.
@@ -84,6 +85,8 @@ The older UI tests lived outside the repo and were lost: see "Rebuild the browse
 - **A notification's `type` must not start with "g"**: the page treats those as Google alerts (and offers an Explain button that asks about a Google app). Location alerts use `"location"`.
 - localStorage keys keep the old `okta.*` names on purpose.
 - **One shared item-detail drawer, not per-row accordions.** Clicking a device, a person or a Google app opens `#itemDrawer` (`openItemDrawer`/`updateItemDrawer`/`closeItemDrawer` in `public/index.html`) instead of expanding a row in place. `S.idKind`/`S.idKey` say what's currently shown; a section's render function (`renderUsersTable`, `renderGoogleView`, `renderDevicesView`) checks them to highlight the open row and to refresh the drawer's content when the underlying data changes. The drawer has **no backdrop and does not intercept clicks**: the whole point is that the list stays clickable underneath it, so picking a different row swaps the drawer instead of closing it first — a backdrop would silently break that. Buttons rendered inside the drawer (explain/ask-Iris/mark-known for a person, approve/flag/ask-Iris for an app) are handled by click listeners on `#itemDrawer`, not on the list's own container, since that content no longer lives inside the list's DOM. If you add a fourth kind of detail view, follow this pattern rather than adding another per-row accordion.
+
+- **Motion: one entrance, then only what changed moves.** The first time the Overview has data, the figures count up, the chart's bars rise and the Needs attention items settle in, once per page load (`S.mo.introUntil`). After that, only news animates: a figure that changes tweens and flashes teal (`tweenKpis`), a bar that changes grows from its old height, a new failure row flashes. A change the person made (window, filters) tweens but is never flashed as news (`S.mo.user`). The chart keeps its SVG when its data did not change (`S.mo.tlSig`), which also keeps the hover. Every animation has a `prefers-reduced-motion` fallback, and the JS tweens check `rmo()`. All motion state lives on `S.mo`.
 
 ## Working style
 

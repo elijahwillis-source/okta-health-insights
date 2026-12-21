@@ -34,7 +34,7 @@
   --scrim:rgba(8,10,16,.5); --knob:#ffffff;
   --ease:cubic-bezier(.22,1,.36,1);
   --side:#0b0d13; --side-line:#0b0d13; --side-2:#151922; --side-3:#1b2029; --side-edge:#2a303c;
-  --side-text:#a3a9b8; --side-hi:#eef0f5; --side-mute:#7d8597; --side-accent:#2dd4bf; --side-bad:#ef6467; --side-on-bad:#2a0a0a;
+  --side-text:#a3a9b8; --side-hi:#eef0f5; --side-mute:#7d8597; --side-accent:#2dd4bf; --side-bad:#ef6467; --side-on-bad:#2a0a0a; --fig-edge:#a3a9b6; --fig-mid:#c4c9d2; --fig-lo:#e2e5ea; --fresh:#0f766e1f;
   --font-sans:"IBM Plex Sans",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
   --font-mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
   color-scheme:light;
@@ -47,7 +47,7 @@
     --ok:#4cc38a; --ok-soft:#11291d; --warn:#e8aa4a; --warn-soft:#2e2310;
     --bad:#ef6467; --bad-soft:#341719; --on-bad:#2a0a0a;
     --bar:#363c4a; --barfail:#e5484d; --rank:#5b6375;
-    --side:#07080c; --side-line:#1a1e27;
+    --side:#07080c; --side-line:#1a1e27; --fig-edge:#596070; --fig-mid:#3b414d; --fig-lo:#262b35; --fresh:#2dd4bf1f;
     --shadow-sm:0 1px 2px rgba(0,0,0,.3);
     --shadow:0 12px 28px -8px rgba(0,0,0,.5);
     --shadow-lg:0 28px 64px -16px rgba(0,0,0,.6);
@@ -61,7 +61,7 @@
   --ok:#4cc38a; --ok-soft:#11291d; --warn:#e8aa4a; --warn-soft:#2e2310;
   --bad:#ef6467; --bad-soft:#341719; --on-bad:#2a0a0a;
   --bar:#363c4a; --barfail:#e5484d; --rank:#5b6375;
-  --side:#07080c; --side-line:#1a1e27;
+  --side:#07080c; --side-line:#1a1e27; --fig-edge:#596070; --fig-mid:#3b414d; --fig-lo:#262b35; --fresh:#2dd4bf1f;
   --shadow-sm:0 1px 2px rgba(0,0,0,.3);
   --shadow:0 12px 28px -8px rgba(0,0,0,.5);
   --shadow-lg:0 28px 64px -16px rgba(0,0,0,.6);
@@ -242,7 +242,7 @@ html.assist .drawer{visibility:visible;transition-delay:0s}
 @media (max-width:600px){.idrawer{width:100%}}
 @media (prefers-reduced-motion:reduce){.idrawer{transition:none}}
 .ctl{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted)}
-select,button,input[type=text]{font:inherit;line-height:18px;color:var(--text);background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:8px 12px;transition:background-color .15s var(--ease),border-color .15s var(--ease),color .15s var(--ease)}
+select,button,input[type=text]{font:inherit;line-height:18px;color:var(--text);background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:8px 12px;transition:background-color .15s var(--ease),border-color .15s var(--ease),color .15s var(--ease),transform .1s var(--ease)}
 input[type=text]::placeholder{color:var(--muted)}
 button{cursor:pointer;font-weight:500}
 h1,h2,h3,h4{text-wrap:balance}
@@ -405,6 +405,41 @@ kbd{font:11px/16px var(--font-mono);color:var(--muted);border:1px solid var(--bo
 .lnk.strong{color:var(--text);text-decoration:none}.lnk.strong:hover{text-decoration:underline}
 .lnk.quiet{color:inherit;text-decoration:none}.lnk.quiet:hover{color:var(--text);text-decoration:underline}
 .lnk.code{font:12px var(--font-mono)}
+/* motion: one entrance the first time the Overview has data, then only what changed moves */
+@keyframes rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@keyframes barup{from{transform:scaleY(0)}to{transform:scaleY(1)}}
+@keyframes barfresh{from{transform:scaleY(var(--from,0))}to{transform:scaleY(1)}}
+@keyframes kpibump{from{color:var(--accent)}to{color:var(--text)}}
+@keyframes rowfresh{from{background-color:var(--fresh)}to{background-color:transparent}}
+.kpi.in,.attn li.in,.allclear.in{animation:rise .5s var(--ease) both}
+.kpi.bump .v{animation:kpibump 1.6s var(--ease)}
+#timeline .b{transform-box:fill-box;transform-origin:50% 100%}
+#timeline svg.grow .b{animation:barup .7s var(--ease) both}
+#timeline svg.grow .tlann{animation:rise .4s var(--ease) .7s both}
+#timeline .b.fresh{animation:barfresh .8s var(--ease) both}
+.dtable tr.fresh td{animation:rowfresh 2.4s var(--ease)}
+button:not(:disabled):active,.aitem:active{transform:scale(.98)}
+.aitem{transition:background-color .15s var(--ease),transform .1s var(--ease)}
+.aitem .anext{flex:none;align-self:center;width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;color:var(--fig-edge);transition:color .15s var(--ease),transform .15s var(--ease)}
+.aitem:hover .anext,.aitem:focus-visible .anext{color:var(--text2);transform:translateX(2px)}
+a.kpi{display:block;color:inherit;text-decoration:none}
+.kpi.click:active{background:var(--surface2)}
+.seg{position:relative}
+.seg.thumb::before{content:"";position:absolute;inset:2px;border-radius:6px;background:var(--surface);clip-path:inset(0 var(--r,0px) 0 var(--l,0px) round 6px);transition:clip-path .3s var(--ease);pointer-events:none}
+.seg.thumb button{position:relative}
+.seg.thumb button[aria-pressed="true"]{background:transparent;box-shadow:none}
+.hlwrap{align-self:center;display:flex;flex-direction:column;align-items:center;width:100%;max-width:240px;margin:-16px 0 -4px}
+.hlfig{width:100%;--hairline-plate:var(--surface);--hairline-hi:var(--accent);--hairline-edge:var(--fig-edge);--hairline-mid:var(--fig-mid);--hairline-lo:var(--fig-lo)}
+.hlread{min-height:16px;margin-top:-12px;font-size:12px;line-height:16px;color:var(--muted)}
+.navmark{position:absolute;top:0;left:0;border-radius:8px;background:var(--side-3);box-shadow:inset 0 0 0 1px var(--side-edge);pointer-events:none}
+.side.marked .navmark.live{transition:transform .32s var(--ease)}
+.side.marked .navi{position:relative}
+.side.marked .navi.active{background:transparent;box-shadow:none}
+.side.marked .navi.active:hover{background:transparent}
+@keyframes viewin{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.view.enter{animation:viewin .28s var(--ease) backwards}
+@media (prefers-reduced-motion:reduce){.side.marked .navmark.live{transition:none}.view.enter{animation:none}}
+@media (prefers-reduced-motion:reduce){.kpi.in,.attn li.in,.allclear.in,.kpi.bump .v,#timeline svg.grow .b,#timeline svg.grow .tlann,#timeline .b.fresh,.dtable tr.fresh td{animation:none}.seg.thumb::before,.aitem .anext,.aitem{transition:none}button:not(:disabled):active,.aitem:active{transform:none}}
 </style>
 </head>
 <body>
@@ -629,13 +664,14 @@ kbd{font:11px/16px var(--font-mono);color:var(--muted);border:1px solid var(--bo
   <div id="map" hidden><div class="mbody"></div></div>
 
 <script src="alerts-core.js"></script>
+<script src="hairline.js"></script>
 <script>
 (function(){
 "use strict";
 const $ = s => document.querySelector(s);
 const esc = s => String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 
-const S = { events:[], inventory:[], ref:Date.now(), win:604800000, sil:604800000, filter:null, demo:false, history:[], sample:null, busy:false, lseq:0, aseq:0 };
+const S = { mo:{kv:{},tw:new Map()}, events:[], inventory:[], ref:Date.now(), win:604800000, sil:604800000, filter:null, demo:false, history:[], sample:null, busy:false, lseq:0, aseq:0 };
 
 /* ---------- helpers ---------- */
 function ago(ms){
@@ -924,6 +960,10 @@ function compute(opts){
 /* ---------- render ---------- */
 function render(){
   const C=compute(); S.C=C;
+  const us=S.win+"|"+JSON.stringify(S.fil||null)+"|"+(!!S.showSup); S.mo.user=S.mo.us!=null&&S.mo.us!==us; S.mo.us=us;      // the person changed the view, so nothing animates as news
+  if(!S.mo.started&&C.win.length){ S.mo.started=true; if(S.view==="overview"&&!rmo()) S.mo.introUntil=performance.now()+1800; }
+  const kIn=moIntro()&&!S.mo.kIn; if(kIn) S.mo.kIn=true;
+  const KPI_GO={"Failure rate":"errors","Silent apps":"apps","Assignment errors":"people","Active people":"people"};
   const asof=S.events.length? new Date(S.ref).toLocaleString():"—";
   renderAsof(asof);
   $("#banner").innerHTML = S.demo? '<div class="banner">Showing <b>generated sample data</b> so you can see how the dashboard behaves. Use “Load System Log” to analyze your real tenant.</div>' : (S.note? '<div class="banner'+(S.noteInfo?' info':'')+'">'+esc(S.note)+(S.noteInfo&&S.catchPct!=null?'<div class="prog" role="progressbar" aria-label="History loaded" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+(+S.catchPct)+'"><i style="width:'+Math.max(0,Math.min(100,+S.catchPct))+'%"></i></div>':'')+'</div>' : "");
@@ -940,7 +980,9 @@ function render(){
     ["Silent apps",S.catchingUp?"…":silentN,S.catchingUp?"waiting for history":"of "+C.tiles.length+" apps", S.catchingUp?"warn":(silentN?"bad":"ok")],
     ["Assignment errors",fmtN(C.assignFails.length),fmtN(C.users.length)+(C.users.length===1?" person":" people")+" affected"+(filterActive(S.fil)?", filtered":""), filterActive(S.fil)?"":(C.assignFails.length?"warn":"ok")],
     ["Active people",fmtN(C.uniqueUsers),winText(),""]
-  ].map(k=>`<div class="kpi ${k[3]}"><div class="l">${k[0]}</div><div class="v">${k[1]}</div><div class="d">${k[2]}</div>${k[4]?`<div class="dd ${k[5]||""}">${esc(k[4])}</div>`:""}</div>`).join("");
+  ].map((k,i)=>{ const to=KPI_GO[k[0]], tag=to?"a":"div";
+    return `<${tag} class="kpi ${k[3]}${to?" click":""}${kIn?" in":""}"${to?` href="#/${to}"`:""}${kIn?` style="animation-delay:${i*50}ms"`:""}><div class="l">${k[0]}</div><div class="v">${k[1]}</div><div class="d">${k[2]}</div>${k[4]?`<div class="dd ${k[5]||""}">${esc(k[4])}</div>`:""}</${tag}>`; }).join("");
+  tweenKpis(kIn);
 
   renderAppsPanel(C);
   renderDataSrc(); renderFilterBars(); renderErrorsView(C);
@@ -1409,6 +1451,8 @@ function niceMax(v){ if(v<=4) return 4; const p=Math.pow(10,Math.floor(Math.log1
 function tlWhen(t,hourly,long){ const d=new Date(t);
   if(!hourly) return d.toLocaleDateString(undefined,long? {weekday:"short",month:"short",day:"numeric"} : {month:"short",day:"numeric"});
   return d.toLocaleString(undefined,long? {weekday:"short",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"} : {weekday:"short",hour:"numeric",minute:"2-digit"}); }
+function barD(x,y,w,h){ const r=Math.min(4,w/2,h), f=n=>n.toFixed(1);                // a bar: its data end rounded, its foot square on the baseline
+  return 'M'+f(x)+' '+f(y+h)+'V'+f(y+r)+'A'+f(r)+' '+f(r)+' 0 0 1 '+f(x+r)+' '+f(y)+'H'+f(x+w-r)+'A'+f(r)+' '+f(r)+' 0 0 1 '+f(x+w)+' '+f(y+r)+'V'+f(y+h)+'Z'; }
 function renderTimeline(C){
   const el=$("#timeline"), sub=$("#tlSub"); if(!el) return;
   if(sub) sub.textContent= S.catchingUp&&S.catchPct!=null? "history "+(+S.catchPct)+"% loaded" : "";
@@ -1421,16 +1465,25 @@ function renderTimeline(C){
   for(const e of C.win){ const i=Math.max(0,Math.min(n-1,Math.floor((ts(e)-start)/step))); tot[i]++; if(fset.has(e)) bad[i]++; }
   const cw=(el.parentElement&&el.parentElement.clientWidth)||0;
   const L=44, R=8, T=28, B=28, H=320, W=Math.max(320,n*2+L+R,cw>0? cw-2 : 900), bw=(W-L-R)/n, ph=H-T-B;   // fit the card; only a very long range needs to scroll
-  const top=niceMax(Math.max(...tot,1)), yOf=v=>T+ph-(v/top)*ph, barW=bw>=6? Math.min(bw*.7,28) : Math.max(1,bw-1), rx=barW>4? 2 : 0;
+  const sig=[W,start,step,n,tot.join(),bad.join()].join("|"); if(S.mo.tlSig===sig&&el.querySelector("svg")) return; S.mo.tlSig=sig;   // nothing changed: keep the drawing, and the hover with it
+  const top=niceMax(Math.max(...tot,1)), yOf=v=>T+ph-(v/top)*ph, barW=bw>=6? Math.min(bw*.7,28) : Math.max(1,bw-1);
   let grid="", sep="", g="", lab="", ann="";
   for(const f of [0,.25,.5,.75,1]){ const y=Math.round(yOf(top*f))+.5;
-    grid+='<line x1="'+L+'" x2="'+(W-R)+'" y1="'+y+'" y2="'+y+'" stroke="var(--border)"'+(f?' stroke-dasharray="2 4"':'')+'/>'+(f===0||f===.5||f===1? '<text x="'+(L-8)+'" y="'+(y+4)+'" text-anchor="end" class="tlax">'+fmtN(Math.round(top*f))+'</text>' : ''); }
+    grid+='<line x1="'+L+'" x2="'+(W-R)+'" y1="'+y+'" y2="'+y+'" stroke="var(--border)"/>'+(f===0||f===.5||f===1? '<text x="'+(L-8)+'" y="'+(y+4)+'" text-anchor="end" class="tlax">'+fmtN(Math.round(top*f))+'</text>' : ''); }
+  const grow=moIntro()&&!S.mo.tlGrown; if(grow) S.mo.tlGrown=true;
+  const pv=S.mo.tlPrev, shift= pv&&pv.step===step&&pv.top===top&&!S.mo.user&&!grow? Math.round((start-pv.start)/step) : null;
+  let fresh=new Map();
+  if(shift!=null){ for(let i=0;i<n;i++){ const j=i+shift, inn=j>=0&&j<pv.n, pt=inn? pv.tot[j] : j>=pv.n? 0 : null, pb=inn? pv.bad[j] : j>=pv.n? 0 : null;
+    if(pt!=null&&tot[i]&&pt!==tot[i]) fresh.set("t"+i,pt/tot[i]); if(pb!=null&&bad[i]&&pb!==bad[i]) fresh.set("f"+i,pb/bad[i]); }
+    if(fresh.size>6) fresh=new Map(); }                                          // a few bars moved: that is news; many moved: that is a reload
+  S.mo.tlPrev={start,step,n,tot,bad,top};
+  const bcls=(k,i)=>{ const f=fresh.get(k+i); return grow? ' class="b" style="animation-delay:'+Math.round(i/n*500)+'ms"' : f!=null? ' class="b fresh" style="--from:'+Math.max(0,Math.min(3,f)).toFixed(2)+'"' : ' class="b"'; };
   const multiDay=hourly&&n>48;
   let peak=-1; for(let i=0;i<n;i++) if(bad[i]&&(peak<0||bad[i]>bad[peak])) peak=i;
   for(let i=0;i<n;i++){
     const x=L+i*bw, xo=x+(bw-barW)/2, d=new Date(start+i*step);
-    if(tot[i]){ const h=Math.max(1,(tot[i]/top)*ph); g+='<rect x="'+xo.toFixed(1)+'" y="'+(T+ph-h).toFixed(1)+'" width="'+barW.toFixed(1)+'" height="'+h.toFixed(1)+'" rx="'+rx+'" fill="var(--bar)"/>'; }
-    if(bad[i]){ const h=Math.max(1.5,(bad[i]/top)*ph); g+='<rect x="'+xo.toFixed(1)+'" y="'+(T+ph-h).toFixed(1)+'" width="'+barW.toFixed(1)+'" height="'+h.toFixed(1)+'" rx="'+rx+'" fill="var(--barfail)"/>'; }
+    if(tot[i]){ const h=Math.max(1,(tot[i]/top)*ph); g+='<path'+bcls("t",i)+' d="'+barD(xo,T+ph-h,barW,h)+'" fill="var(--bar)"/>'; }
+    if(bad[i]){ const h=Math.max(1.5,(bad[i]/top)*ph); g+='<path'+bcls("f",i)+' d="'+barD(xo,T+ph-h,barW,h)+'" fill="var(--barfail)"/>'; }
     let label="";
     if(hourly){ const hr=d.getHours();
       if(multiDay){ if(hr===0){ label=d.toLocaleDateString(undefined,{weekday:"short"})+" "+d.getDate(); if(i) sep+='<line x1="'+(Math.round(x)+.5)+'" x2="'+(Math.round(x)+.5)+'" y1="'+T+'" y2="'+(T+ph)+'" stroke="var(--border)"/>'; } }
@@ -1440,12 +1493,12 @@ function renderTimeline(C){
   }
   if(peak>=0&&bad[peak]>=3){                                                  // name the worst moment, so the chart says something before anyone hovers
     const x=L+peak*bw+bw/2, by=T+ph-Math.max(1,(tot[peak]/top)*ph)-4, right=x>W*.6, txt="Most failures: "+fmtN(bad[peak])+", "+tlWhen(start+peak*step,hourly);
-    ann='<line x1="'+x.toFixed(1)+'" x2="'+x.toFixed(1)+'" y1="'+by.toFixed(1)+'" y2="12" stroke="var(--barfail)" stroke-dasharray="2 2"/><circle cx="'+x.toFixed(1)+'" cy="'+by.toFixed(1)+'" r="2.5" fill="var(--barfail)"/>'+
+    ann='<line x1="'+x.toFixed(1)+'" x2="'+x.toFixed(1)+'" y1="'+by.toFixed(1)+'" y2="12" class="tlann" stroke="var(--muted)" stroke-dasharray="2 2"/><circle class="tlann" cx="'+x.toFixed(1)+'" cy="'+by.toFixed(1)+'" r="2.5" fill="var(--barfail)"/>'+
       '<text x="'+(right? x-8 : x+8).toFixed(1)+'" y="16" text-anchor="'+(right?"end":"start")+'" class="tlann">'+esc(txt)+'</text>'; }
   const hi='<rect id="tlHi" x="0" y="'+T+'" width="'+Math.max(2,bw).toFixed(1)+'" height="'+ph+'" rx="2" fill="var(--text)" opacity="0"/>';
   S.tl={start,step,n,tot,bad,L,bw,W,hourly};
   const sum=fmtN(C.win.length)+" events and "+fmtN(C.fails.length)+" failed or denied "+winText()+(peak>=0? ", the most failures "+tlWhen(start+peak*step,hourly,true) : "");
-  el.innerHTML='<svg width="'+W+'" height="'+H+'" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="'+esc(sum)+'">'+grid+sep+hi+g+ann+lab+'</svg>';
+  el.innerHTML='<svg'+(grow?' class="grow"':'')+' width="'+W+'" height="'+H+'" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="'+esc(sum)+'">'+grid+sep+hi+g+ann+lab+'</svg>';
 }
 // hovering the chart shows that hour's numbers
 (function(){
@@ -1764,13 +1817,25 @@ const prefs=Object.assign({theme:"auto",collapsed:false,desktopNotif:false},LS.g
 const savePrefs=()=>LS.set("okta.prefs.v1",prefs);
 function currentView(){ try{ const h=String(location.hash||"").replace(/^#\/?/,"").split(/[?\/]/)[0]; return VIEWS[h]? h : "overview"; }catch(_){ return S.view||"overview"; } }
 function showView(v){
-  if(!VIEWS[v]) v="overview"; if(S.view!==v) closeItemDrawer(); S.view=v;
+  if(!VIEWS[v]) v="overview"; if(S.view!==v) closeItemDrawer(); const was=S.view; S.view=v;
   document.querySelectorAll(".view").forEach(el=>{ el.hidden= el.dataset.view!==v; });
+  if(was&&was!==v&&!rmo()){ const cur=document.querySelector('.view[data-view="'+v+'"]'); if(cur){ cur.classList.remove("enter"); void cur.offsetWidth; cur.classList.add("enter"); } }   // the new page settles in
   document.querySelectorAll(".navi[data-view]").forEach(a=>{ const on=a.dataset.view===v; a.classList.toggle("active",on); if(on) a.setAttribute("aria-current","page"); else a.removeAttribute("aria-current"); });
+  placeNavMark();
   updateFilterPill(); $("#pageTitle").textContent=VIEWS[v]; try{ document.title=VIEWS[v]+" | Sightline"; }catch(_){}
   try{ window.scrollTo(0,0); }catch(_){}
   if(S.C&&typeof renderViewExtras==="function") renderViewExtras(v);
 }
+// one marker behind the active menu item, which slides to the page you pick
+function placeNavMark(){
+  const side=$("#side"), a=side&&side.querySelector(".navi.active"); if(!side) return;
+  let m=side.querySelector(".navmark"); if(!m){ m=document.createElement("span"); m.className="navmark"; m.setAttribute("aria-hidden","true"); side.prepend(m); }
+  if(!a||!a.offsetWidth){ side.classList.remove("marked"); return; }
+  const r=a.getBoundingClientRect(), b=side.getBoundingClientRect();
+  m.style.width=r.width+"px"; m.style.height=r.height+"px"; m.style.transform="translate("+(r.left-b.left+side.scrollLeft)+"px,"+(r.top-b.top+side.scrollTop)+"px)";
+  if(!side.classList.contains("marked")){ side.classList.add("marked"); requestAnimationFrame(()=>m.classList.add("live")); }       // placed without sliding the first time
+}
+try{ if(window.ResizeObserver) new ResizeObserver(()=>placeNavMark()).observe(document.getElementById("side")); }catch(_){}
 function go(v){ try{ if(currentView()!==v) location.hash="#/"+v; }catch(_){} showView(v); }
 function hashGoogleApp(){ try{ const m=String(location.hash||"").match(/^#\/google\/([^?]+)/); return m? decodeURIComponent(m[1]) : ""; }catch(_){ return ""; } }
 try{ window.addEventListener("hashchange",()=>{ const ga=hashGoogleApp(); if(ga) S.gfocus=ga; showView(currentView()); }); }catch(_){}
@@ -1875,6 +1940,47 @@ function renderSources(){
   el.innerHTML=li.join("");
 }
 const IRIS_BTN='<svg aria-hidden="true"><use href="#iris-hi"/></svg>';
+/* ---------- motion helpers ---------- */
+function rmo(){ return !!(window.matchMedia&&matchMedia("(prefers-reduced-motion: reduce)").matches); }
+function moIntro(){ return performance.now()<(S.mo.introUntil||0); }
+// figures tween from their old value to the new one; the first time the Overview has data they count up from zero
+function numOf(x){ const m=/^(-?[\d,]*\.?\d+)(%?)$/.exec(String(x).trim()); if(!m) return null; const t=m[1].replace(/,/g,""); return {v:+t,dec:(t.split(".")[1]||"").length,pct:m[2]}; }
+function fmtNum(v,n){ return (n.dec? v.toFixed(n.dec) : fmtN(Math.round(v)))+n.pct; }
+function twAt(tw,now){ const p=Math.min(1,(now-tw.t0)/tw.dur); return tw.from+(tw.to-tw.from)*(1-Math.pow(1-p,3)); }
+function twStep(now){ S.mo.twRaf=0; for(const [k,tw] of S.mo.tw){ tw.el.textContent=fmtNum(twAt(tw,now),tw.n); if(now-tw.t0>=tw.dur) S.mo.tw.delete(k); } if(S.mo.tw.size) S.mo.twRaf=requestAnimationFrame(twStep); }
+function tweenKpis(first){
+  const now=performance.now(), still=rmo();
+  document.querySelectorAll("#kpis .kpi").forEach(k=>{
+    const key=k.querySelector(".l").textContent, el=k.querySelector(".v"), n=numOf(el.textContent), prev=S.mo.kv[key], tw=S.mo.tw.get(key);
+    S.mo.kv[key]= n? n.v : null;
+    if(!n||still){ S.mo.tw.delete(key); return; }
+    if(tw&&tw.to===n.v){ tw.el=el; el.textContent=fmtNum(twAt(tw,now),n); return; }       // a redraw mid-tween keeps counting
+    let from=null;
+    if(first) from=0;
+    else if(prev!=null&&prev!==n.v){ from= tw? twAt(tw,now) : prev; if(!S.mo.user) k.classList.add("bump"); }
+    if(from==null||from===n.v){ S.mo.tw.delete(key); return; }
+    S.mo.tw.set(key,{el,from,to:n.v,t0:now,dur:first?900:600,n}); el.textContent=fmtNum(from,n);
+  });
+  if(S.mo.tw.size&&!S.mo.twRaf) S.mo.twRaf=requestAnimationFrame(twStep);
+}
+// the all-clear drawing: mounted once and moved between redraws, so it keeps its pose and its pointer
+function hlCatalog(){
+  if(S.mo.hl!==undefined) return S.mo.hl;
+  const F=window.HLFIGS&&window.HLFIGS.catalog, H=window.HL; S.mo.hl=null; if(!F||!H) return null;
+  try{
+    H.inject(document);
+    const wrap=document.createElement("div"); wrap.className="hlwrap";
+    const st=document.createElement("div"); st.className="hlfig"; st.setAttribute("data-hairline","catalog"); st.setAttribute("role","img");
+    st.setAttribute("aria-label","A card catalogue of six drawers, one for each kind of problem Sightline looks for, all of them empty");
+    const svg=H.mk("svg",{viewBox:"0 0 400 320","aria-hidden":"true"},st);
+    const rd=document.createElement("div"); rd.className="hlread mono"; rd.setAttribute("aria-hidden","true");
+    wrap.append(st,rd);
+    let txt=""; F.mount({stage:st,svg,read:{get textContent(){ return txt; },set textContent(v){ txt=v==null? "" : String(v); rd.textContent= txt==="rest"? "" : txt; }}},F.range[1]);
+    S.mo.hl=wrap;
+  }catch(_){ S.mo.hl=null; }
+  return S.mo.hl;
+}
+const ANEXT='<svg class="anext" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg>';
 function renderAttention(C,items){
   const el=$("#attention"); if(!el) return; items=items||attentionItems(C);
   const cnt={silent:0,slow:0,pending:0,ok:0}; C.tiles.forEach(t=>{ cnt[t.status]++; });
@@ -1883,9 +1989,13 @@ function renderAttention(C,items){
   if(!items.length){
     const bits=[]; if(C.tiles.length) bits.push(S.catchingUp? "silent apps are checked once the history has loaded" : "all "+fmtN(C.tiles.length)+" apps have recent activity"); bits.push("there are no unread alerts from the last 24 hours"); if(S.live) bits.push("Okta is updating");
     const t=listJoin(bits);
-    el.innerHTML='<div class="allclear"><span class="okmark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg></span><b>Nothing needs attention</b><p>'+esc(t.charAt(0).toUpperCase()+t.slice(1))+'</p></div>'+foot+askb; return; }
-  el.innerHTML='<ul class="attn">'+items.map(it=>'<li><button type="button" class="aitem '+it.sev+'"'+(it.k? ' data-k="'+it.k+'" data-v="'+esc(it.v)+'"' : '')+(it.nid? ' data-nopen="'+esc(it.nid)+'"' : '')+(it.go? ' data-go="'+esc(it.go)+'"' : '')+'>'+
-    '<span class="adot" aria-hidden="true"></span><span class="abody"><b>'+esc(it.title)+'</b>'+(it.body? '<span>'+esc(it.body)+'</span>' : '')+(it.code? '<code>'+esc(it.code)+'</code>' : '')+'</span>'+(it.when? '<small>'+esc(ago(S.ref-it.when))+'</small>' : '')+'</button></li>').join("")+'</ul>'+foot+askb;
+    const cin=moIntro()||(S.mo.aHad&&!S.mo.user); S.mo.aHad=false; S.mo.aPrimed=true; S.mo.aSeen=new Set();
+    el.innerHTML='<div class="allclear'+(cin?' in':'')+'"><span class="hlslot"></span><b>Nothing needs attention</b><p>'+esc(t.charAt(0).toUpperCase()+t.slice(1))+'</p></div>'+foot+askb;
+    const slot=el.querySelector(".hlslot"), fig=hlCatalog(); if(fig) slot.replaceWith(fig); else slot.outerHTML='<span class="okmark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg></span>';
+    return; }
+  const seen=S.mo.aSeen||new Set(), quiet=!S.mo.aPrimed||S.mo.user, intro=moIntro(); S.mo.aPrimed=true; S.mo.aHad=true; S.mo.aSeen=new Set(items.map(it=>it.title));
+  el.innerHTML='<ul class="attn">'+items.map((it,i)=>'<li'+(!seen.has(it.title)&&(intro||!quiet)? ' class="in" style="animation-delay:'+(intro? 250+i*70 : 0)+'ms"' : '')+'><button type="button" class="aitem '+it.sev+'"'+(it.k? ' data-k="'+it.k+'" data-v="'+esc(it.v)+'"' : '')+(it.nid? ' data-nopen="'+esc(it.nid)+'"' : '')+(it.go? ' data-go="'+esc(it.go)+'"' : '')+'>'+
+    '<span class="adot" aria-hidden="true"></span><span class="abody"><b>'+esc(it.title)+'</b>'+(it.body? '<span>'+esc(it.body)+'</span>' : '')+(it.code? '<code>'+esc(it.code)+'</code>' : '')+'</span>'+(it.when? '<small>'+esc(ago(S.ref-it.when))+'</small>' : '')+ANEXT+'</button></li>').join("")+'</ul>'+foot+askb;
 }
 function renderTopAppsTable(C){
   const el=$("#topApps"); if(!el) return;
@@ -1903,10 +2013,11 @@ function renderTopAppsTable(C){
 function renderLatestFails(C){
   const el=$("#latestFails"); if(!el) return;
   if(!C.fails.length){ el.innerHTML=emptyErrors(C,"reasons"); return; }
-  const list=C.fails.slice().sort((a,b)=>ts(b)-ts(a)).slice(0,6);
+  const list=C.fails.slice().sort((a,b)=>ts(b)-ts(a)).slice(0,6), fkey=e=>e.uuid||(ts(e)+"|"+(e.eventType||"")+"|"+(userOf(e)||""));
+  const fseen=S.mo.fSeen, fquiet=!fseen||S.mo.user; S.mo.fSeen=new Set(list.map(fkey));
   el.innerHTML='<div class="scroll"><table class="dtable"><thead><tr><th scope="col">Time</th><th scope="col">Event</th><th scope="col">Result</th><th scope="col">Person</th><th scope="col">App and reason</th></tr></thead><tbody>'+
     list.map(e=>{ const res=String((e.outcome&&e.outcome.result)||"").toUpperCase(), u=userOf(e), a=appOf(e), r=reasonOf(e);
-      return '<tr><td class="mono">'+esc(shortTime(ts(e)))+'</td><td class="mono ev">'+esc(e.eventType||"")+'</td><td class="mono res '+(res==="FAILURE"?"bad":res==="DENY"?"warn":"")+'">'+esc(res||"—")+'</td>'+
+      return '<tr'+(!fquiet&&!fseen.has(fkey(e))? ' class="fresh"' : '')+'><td class="mono">'+esc(shortTime(ts(e)))+'</td><td class="mono ev">'+esc(e.eventType||"")+'</td><td class="mono res '+(res==="FAILURE"?"bad":res==="DENY"?"warn":"")+'">'+esc(res||"—")+'</td>'+
         '<td>'+(u? '<span class="lnk quiet" data-k="user" data-v="'+esc(u)+'">'+esc(u)+'</span>' : '—')+'</td><td class="rsn"><span class="clamp" title="'+esc((a? a+": " : "")+(r||""))+'">'+(a? '<span class="strong">'+esc(a)+'</span>'+(r? ': ' : '') : '')+esc(r||"")+'</span></td></tr>'; }).join("")+
     '</tbody></table></div>';
 }
@@ -3000,7 +3111,10 @@ $("#fileLog").onchange=async e=>{ const f=e.target.files[0]; if(!f) return; e.ta
   openMapper(rows,f.name); };
 $("#fileApps").onchange=async e=>{ const f=e.target.files[0]; if(!f) return; S.inventory=parseApps(await f.text()); render(); e.target.value=""; };
 $("#win").onchange=e=>{S.win=+e.target.value;syncWinSeg();render();};
-function syncWinSeg(){ const v=String($("#win").value); document.querySelectorAll("#winSeg [data-win]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.win===v))); }
+function syncWinSeg(){ const v=String($("#win").value); document.querySelectorAll("#winSeg [data-win]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.win===v))); placeWinThumb(); }
+function placeWinThumb(){ const seg=$("#winSeg"), b=seg&&seg.querySelector('[aria-pressed="true"]'); if(!seg) return; if(!b||!seg.offsetWidth){ seg.classList.remove("thumb"); return; }
+  const L=b.offsetLeft-2, R=seg.clientWidth-4-(L+b.offsetWidth); seg.style.setProperty("--l",L+"px"); seg.style.setProperty("--r",R+"px"); seg.classList.add("thumb"); }
+if(window.ResizeObserver) new ResizeObserver(placeWinThumb).observe($("#winSeg")); if(document.fonts&&document.fonts.ready) document.fonts.ready.then(placeWinThumb);
 $("#winSeg").addEventListener("click",ev=>{ const b=ev.target.closest("[data-win]"); if(!b) return; const sel=$("#win"); if(sel.value===b.dataset.win) return; sel.value=b.dataset.win; sel.dispatchEvent(new Event("change")); });
 syncWinSeg();
 $("#fpill").onclick=()=>{ const sc=pillScope(); if(sc) setFilter(sc,f=>Object.assign(f,emptyFilter())); };

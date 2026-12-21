@@ -1012,6 +1012,7 @@ const server = http.createServer(async (req, res) => {
         const s = auth.revoke(m[1]); if (!s) return send(req, res, 404, { error: "That session is already gone." });
         const a = actorOf(req); audit.write({ cat: "auth", action: "auth.session.revoked", actor: a, ip: a.ip, ua: a.ua, target: s.email, detail: "ended the session of " + s.email + " (" + s.role + ")" }); return send(req, res, 200, { ended: s.email });
       } }
+    if (req.method === "GET" && url.pathname === "/hairline.js") return send(req, res, 200, fs.readFileSync(path.join(__dirname, "public", "hairline.js")), "application/javascript; charset=utf-8");   // the line drawing on the Overview's all-clear card
     if (req.method === "GET" && url.pathname === "/alerts-core.js") return send(req, res, 200, fs.readFileSync(path.join(__dirname, "public", "alerts-core.js")), "application/javascript; charset=utf-8");   // the alert logic the page shares with the server
     if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) {
       // a fresh nonce per request lets the one inline script run while 'unsafe-inline' is dropped from the CSP, so an injected <script> tag is blocked
