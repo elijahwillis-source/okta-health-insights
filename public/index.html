@@ -98,7 +98,7 @@ html.assist{--aw:var(--aw-set)}
 .side{position:sticky;top:0;height:100vh;display:flex;flex-direction:column;gap:0;padding:16px 12px;background:var(--side);border-right:1px solid var(--side-line);color:var(--side-text);overflow-x:hidden;overflow-y:auto;z-index:20;color-scheme:dark}
 .brand{display:flex;align-items:center;gap:12px;padding:4px 8px 8px;text-decoration:none;color:var(--side-hi)}
 .brand .logo{flex:none;width:34px;height:34px}.brand b{display:block;font-size:16px;font-weight:600;white-space:nowrap}
-.brand small{display:block;font:12px/16px var(--font-mono);color:var(--side-mute);max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
 .navgrp{display:flex;flex-direction:column;gap:2px}.navgrp.bottom{margin-top:auto;border-top:1px solid var(--side-3);padding-top:8px}
 .navlab{font-size:12px;line-height:16px;color:var(--side-mute);padding:24px 8px 8px;white-space:nowrap}
 .navi{display:flex;align-items:center;gap:12px;width:100%;padding:8px 8px;border-radius:8px;border:none;background:transparent;color:var(--side-text);font:inherit;font-size:14px;font-weight:400;text-decoration:none;cursor:pointer;text-align:left;position:relative;white-space:nowrap}
@@ -466,7 +466,7 @@ button.primary:disabled{background:var(--surface2);border-color:var(--border);co
   <nav class="side" id="side" aria-label="Main navigation">
     <a class="brand" href="#/overview" aria-label="Sightline, overview">
       <svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><rect x=".75" y=".75" width="62.5" height="62.5" rx="14.5" fill="#121629" stroke="#2B3157" stroke-width="1.5"/><path d="M8 32 Q32 10 56 32 Q32 54 8 32 Z" fill="none" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round"/><circle cx="32" cy="32" r="8.5" fill="#2DD4BF"/><circle cx="35" cy="29" r="2.6" fill="#121629"/></svg>
-      <span class="bt"><b>Sightline</b><small id="orgName">IT health</small></span>
+      <span class="bt"><b>Sightline</b></span>
     </a>
     <div class="navgrp">
       <div class="navlab">Monitor</div>
@@ -2059,7 +2059,7 @@ function renderDataSrc(){
     (recent? '<br><b>Okta rejected '+fmtN(rl.rejected)+' request'+(rl.rejected===1?'':'s')+' as “too many requests”, most recently '+esc(ago(Date.now()-rl.lastRejected))+'.</b> Sightline has slowed down. If this API token is also used by another tool, give Sightline its own token (Okta: Security > API > Tokens) so they stop competing.' : "");
   el.innerHTML='<b>'+esc(src)+'</b>, '+fmtN(S.events.length)+' events held'+(S.live&&S.catchingUp? ', history '+(S.catchPct==null?"loading":S.catchPct+"% loaded") : "")+(S.live&&!S.catchingUp? ', history complete' : "")+okta+'<br>'+gs;
 }
-$("#orgName").textContent="IT health";
+
 
 /* ---------- alerts and notifications ---------- */
 // Rules are checked every time the data refreshes (while this page is open). A rule is one of:
@@ -3306,7 +3306,7 @@ $("#view-alerts").addEventListener("click",ev=>{ if(ev.target.closest("#rulesPub
 (async function init(){
   await loadMe(); applyPrefs(); renderBrowserNotif(); renderBell(); renderLatestAlerts(); { const ga=hashGoogleApp(); if(ga) S.gfocus=ga; } showView(currentView()); intro(); let st=null;
   try{ const r=await fetch("api/status"); if(r.ok) st=await r.json(); }catch(_){}
-  if(st&&st.org) $("#orgName").textContent=st.org;
+  
   if(st&&st.live){ $("#btnLive").hidden=false; setAssistantUI(!!st.assistant); await goLive(); }
   else { const d=makeDemo(); setData(d.events,d.inventory,true); setAssistantUI(false); setDeviceConfigured(false); }
 })();
