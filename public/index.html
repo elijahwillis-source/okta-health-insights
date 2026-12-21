@@ -260,8 +260,11 @@ main{padding:20px 24px 48px;max-width:1560px;width:100%;margin:0 auto}
 .card .hint{font-size:13px;color:var(--muted);margin:0 0 12px}
 .banner{background:var(--warn-soft);color:var(--text);border:1px solid var(--warn);border-radius:8px;padding:8px 12px;font-size:13px}
 .banner.info{background:var(--surface);color:var(--text2);border-color:var(--border);display:flex;flex-direction:column;gap:8px}.banner .prog{height:4px;border-radius:2px;background:var(--surface2);overflow:hidden}.banner .prog i{display:block;height:100%;background:var(--accent)}
-.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(136px,1fr));background:var(--surface);border:1px solid var(--border);border-radius:12px;overflow:hidden}
-.kpi{padding:16px 20px;box-shadow:inset 1px 0 0 var(--border)}.kpi:first-child{box-shadow:none}
+.kpiwrap{container-type:inline-size}
+.kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:1px;background:var(--border);border:1px solid var(--border);border-radius:12px;overflow:hidden}
+@container (max-width:780px){.kpis{grid-template-columns:repeat(3,minmax(0,1fr))}.kpi:last-child:nth-child(3n+2){grid-column:span 2}}
+@container (max-width:420px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.kpi:last-child:nth-child(3n+2){grid-column:auto}.kpi:last-child:nth-child(odd){grid-column:span 2}}
+.kpi{padding:16px 20px;background:var(--surface);min-width:0}.kpi:first-child{box-shadow:none}
 .kpi .l{font-size:13px;color:var(--text2)}
 .kpi .v{font-size:28px;line-height:32px;font-weight:500;margin-top:8px;font-variant-numeric:tabular-nums}
 .kpi .d{font-size:12px;color:var(--muted);margin-top:4px}
@@ -324,8 +327,12 @@ kbd{font:11px/16px var(--font-mono);color:var(--muted);border:1px solid var(--bo
 @keyframes irisdot{0%,80%,100%{opacity:.25;transform:translateY(0)}40%{opacity:1;transform:translateY(-3px)}}@media (prefers-reduced-motion:reduce){.msg.a .tool .dots span{animation:none;opacity:.7}}
 .msg code{background:var(--surface);padding:0 4px;border-radius:4px;font-family:var(--font-mono);font-size:12px}
 .msg.a .tool{display:block;font-size:13px;color:var(--muted)}
-.sugg{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
-.sugg button{font-size:13px;padding:4px 12px;border-radius:8px;text-align:left}
+.chat .msgs{flex:0 1 auto;min-height:0}
+.sugg{display:flex;flex-direction:column;margin:12px 0 0;border-top:1px solid var(--border)}
+.sugg button{display:flex;align-items:center;gap:12px;width:100%;font-size:13px;font-weight:400;padding:12px 4px;border:0;border-bottom:1px solid var(--border);border-radius:0;background:transparent;color:var(--text2);text-align:left}
+.sugg button::after{content:"";flex:none;margin-left:auto;width:6px;height:6px;border:solid var(--fig-edge);border-width:1.5px 1.5px 0 0;transform:rotate(45deg);transition:border-color .15s var(--ease)}
+.sugg button:hover{background:var(--surface2);color:var(--text)}.sugg button:hover::after{border-color:var(--text2)}
+.chat .inp{margin-top:auto;padding-top:12px}
 .inp{display:flex;gap:8px;margin-top:8px}
 .inp input{flex:1}
 #userTbl tr.urow{cursor:pointer}#userTbl tr.urow td:first-child{white-space:nowrap}#userTbl tr.urow:hover td{background:var(--surface2)}
@@ -362,7 +369,7 @@ kbd{font:11px/16px var(--font-mono);color:var(--muted);border:1px solid var(--bo
 .ovsrc{list-style:none;margin:0;padding:0 0 4px;display:flex;flex-wrap:wrap;gap:8px 16px;font-size:12px;color:var(--text2)}
 .ovsrc li{display:inline-flex;align-items:center;gap:8px}.ovsrc li::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--sc,var(--ok))}
 .ovsrc a{color:inherit;text-decoration:underline;text-decoration-color:var(--border);text-underline-offset:3px}.ovsrc a:hover{text-decoration-color:currentColor}
-#view-overview .fb:not(:has(.fin)){background:transparent;border-color:transparent;padding:0}
+#view-overview .fb:not(:has(.fin)),#peopleBar .fb:not(:has(.fin)){background:transparent;border-color:transparent;padding:0}
 .kpi .dd{font-size:12px;color:var(--muted);margin-top:2px}.kpi .dd.up{color:var(--bad)}.kpi .dd.down{color:var(--ok)}
 .ovgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px}
 @media (max-width:600px){.ovstatus{font-size:22px;line-height:30px}.ovstory{font-size:14px;line-height:22px}}
@@ -383,8 +390,8 @@ kbd{font:11px/16px var(--font-mono);color:var(--muted);border:1px solid var(--bo
 .aitem{display:flex;align-items:flex-start;gap:12px;width:100%;padding:12px 8px;border:none;border-radius:8px;background:transparent;color:var(--text);text-align:left;font:inherit;line-height:20px;cursor:pointer}
 .aitem:hover{background:var(--surface2)}
 .adot{flex:none;width:8px;height:8px;border-radius:50%;margin-top:6px;background:var(--rank)}.aitem.bad .adot{background:var(--bad)}.aitem.warn .adot{background:var(--warn)}
-.abody{min-width:0;flex:1;display:flex;flex-direction:column;gap:2px}.abody b{font-weight:500}.abody span{font-size:13px;color:var(--text2);overflow-wrap:anywhere}
-.abody code{font:12px/18px var(--font-mono);color:var(--muted);overflow-wrap:anywhere}
+.aitem .abody{min-width:0;flex:1;display:flex;flex-direction:column;gap:2px}.aitem .abody b{font-weight:500}.aitem .abody span{font-size:13px;color:var(--text2);overflow-wrap:anywhere}
+.aitem .abody code{font:12px/18px var(--font-mono);color:var(--muted);overflow-wrap:anywhere}
 .aitem small{flex:none;font-size:12px;color:var(--muted);white-space:nowrap}
 .allclear{flex:1;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:8px;padding:16px 0}
 .allclear b{font-size:15px;font-weight:500}.allclear p{margin:0;font-size:13px;color:var(--text2)}
@@ -440,6 +447,13 @@ a.kpi{display:block;color:inherit;text-decoration:none}
 .view.enter{animation:viewin .28s var(--ease) backwards}
 @media (prefers-reduced-motion:reduce){.side.marked .navmark.live{transition:none}.view.enter{animation:none}}
 @media (prefers-reduced-motion:reduce){.kpi.in,.attn li.in,.allclear.in,.kpi.bump .v,#timeline svg.grow .b,#timeline svg.grow .tlann,#timeline .b.fresh,.dtable tr.fresh td{animation:none}.seg.thumb::before,.aitem .anext,.aitem{transition:none}button:not(:disabled):active,.aitem:active{transform:none}}
+.card .hint{max-width:76ch}
+.chk{display:inline-block;vertical-align:-1px;margin-right:4px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.eax{font:11px var(--font-mono);fill:var(--muted)}
+.echart{display:block;margin:4px 0 16px}
+#userTbl td:last-child,#userTbl th:last-child{white-space:nowrap}
+.rowact button{color:var(--muted)}tr:hover .rowact button,.rowact button:focus-visible{color:var(--text2)}
+.icard{grid-template-rows:1fr auto}.icard .icfoot{align-self:end}
 </style>
 </head>
 <body>
@@ -505,7 +519,7 @@ a.kpi{display:block;color:inherit;text-decoration:none}
           <ul class="ovsrc" id="ovSrc" aria-label="Data sources"></ul>
         </div>
         <div class="fbar" data-fbar="compact" data-fscope="dash"></div>
-        <div class="kpis" id="kpis"></div>
+        <div class="kpiwrap"><div class="kpis" id="kpis"></div></div>
         <div class="ovgrid">
           <section class="card ovchart" aria-labelledby="tlHead">
             <div class="chead"><h2 id="tlHead">Events and failures</h2><span class="csub" id="tlSub"></span><span class="spacer"></span><div class="legend"><span><i class="dot" style="background:var(--bar)"></i>All events</span><span><i class="dot" style="background:var(--barfail)"></i>Failed or denied</span></div></div>
@@ -554,7 +568,7 @@ a.kpi{display:block;color:inherit;text-decoration:none}
           </label></div>
     <div class="card" id="appLookup">
       <h2>App lookup</h2>
-      <p class="hint">Search an app to see every error it has produced: failed sign-ins, provisioning and sync failures, and token errors, with the reasons and who is affected. Clicking an app in the list below opens it here.</p>
+      <p class="hint">Every error an app has produced, with the reasons and who is affected. Picking an app in the list below opens it here.</p>
       <div class="ulrow"><input type="text" id="asearch" placeholder="Search an app, e.g. Salesforce" autocomplete="off" list="alist"><datalist id="alist"></datalist><button id="ago" class="primary">Look up</button></div>
       <div class="fbar" data-fbar="lookup" data-fscope="app"></div>
       <div id="aresult"></div>
@@ -576,7 +590,7 @@ a.kpi{display:block;color:inherit;text-decoration:none}
         <div class="vhead"><div><p class="vs">Who is hitting errors, what each one means and how to fix it</p></div></div>
         <div class="card" id="userLookup">
       <h2>Find a person</h2>
-      <p class="hint">Start typing a name or email and pick the person; a full email address is looked up on its own. You get everything about them: failed sign-ins, assignment and provisioning errors, Active Directory failures and the Google apps they connected. Logins with the same name before the @ (for example an Okta email and an AD login) are treated as one person. <b>Clear</b> goes back to the list of people with assignment or provisioning errors.</p>
+      <p class="hint">Type a name or email and pick the person. You get their failed sign-ins, assignment and provisioning errors, AD failures and connected Google apps. Logins that share the part before the @ count as one person.</p>
       <div class="ulrow"><input type="text" id="usearch" placeholder="Search a person, e.g. jane.doe@company.com" autocomplete="off"><button id="ugo" class="primary">Look up</button><button id="uclear" class="ghost" type="button">Clear</button></div>
       <div id="usuggest" class="usuggest" hidden></div>
       <div class="fbar" data-fbar="lookup" data-fscope="person"></div>
@@ -585,8 +599,8 @@ a.kpi{display:block;color:inherit;text-decoration:none}
 
         <div class="fbar" id="peopleBar" data-fbar="compact" data-fscope="dash"></div>
 <div class="card" id="usersCard">
-      <h2>Users with assignment / provisioning errors</h2>
-      <p class="hint">Failed app assignments, group membership changes, provisioning pushes and imports, grouped by user. Click a row to see what each error means and how to fix it. Newest first; click a column heading to sort by it.</p>
+      <h2>People with assignment or provisioning errors</h2>
+      <p class="hint">Failed assignments, group changes, provisioning pushes and imports, one row per person. Open a row for what each error means and how to fix it.</p>
       <div class="scroll"><table id="userTbl"></table></div>
     </div>
       </section>
@@ -1116,7 +1130,7 @@ function renderAppsPanel(C){
   for(const k of CAT_ORDER) sortCat(cats[k]);
   S.acats=cats; S.acnt=cnt;
   if(!S.aopen){ S.aopen=new Set(); const first=cnt.silent? "silent" : cnt.slow? "slow" : null; if(first) S.aopen.add(first); }
-  $("#appsIntro").textContent="Which of our apps are actually being used? Each app is Active, Quiet or Silent, depending on how long it has been since its last activity in Okta. The cutoff comes from “App silent after” at the top (now "+fmtSpan(S.sil)+"). Open any section to see its apps.";
+  $("#appsIntro").textContent="Sorted by the time since each app was last seen in Okta. Silent means nothing for "+fmtSpan(S.sil)+", set by “App silent after” above.";
   const vis=CAT_ORDER.filter(k=>k!=="pending"||cnt.pending);
   $("#appsSummary").innerHTML= total? '<div class="sbar" role="img" aria-label="'+vis.map(k=>cnt[k]+" "+APP_STATES[k].label.toLowerCase()).join(", ")+' of '+total+' apps">'+["ok","slow","silent","pending"].filter(k=>cnt[k]).map(k=>'<i class="'+k+'" style="flex:'+cnt[k]+'"></i>').join("")+'</div>' : '';
   $("#appcount").textContent= q? fmtN(CAT_ORDER.reduce((n,k)=>n+cats[k].length,0))+" of "+fmtN(total)+" apps match" : fmtN(total)+" apps in total";
@@ -1366,10 +1380,15 @@ function errBuckets(errs){
   for(const e of errs){ const i=Math.floor((ts(e)-start)/step); if(i>=0&&i<n) c[i]++; }
   return {c,start,step,hourly};
 }
+const RESW={FAILURE:"Failed",DENY:"Denied",SUCCESS:"Succeeded",UNKNOWN:"Unknown"};
 function errChart(errs){
-  const {c,start,step,hourly}=errBuckets(errs), n=c.length, mx=Math.max(1,...c), W=900, H=84, bw=W/n;
-  return '<svg width="100%" viewBox="0 0 '+W+' '+(H+4)+'" role="img" aria-label="Errors over time">'+c.map((v,i)=>{ const h=Math.max(v?3:1,v/mx*H);
-    return '<rect x="'+(i*bw+(bw-Math.max(2,Math.min(bw*.6,40)))/2).toFixed(1)+'" y="'+(H-h).toFixed(1)+'" width="'+Math.max(2,Math.min(bw*.6,40)).toFixed(1)+'" height="'+h.toFixed(1)+'" rx="2" style="fill:'+(v?"var(--barfail)":"var(--border)")+'"><title>'+esc(new Date(start+i*step).toLocaleString(undefined,hourly?{month:"short",day:"numeric",hour:"numeric"}:{month:"short",day:"numeric"}))+': '+v+' errors</title></rect>'; }).join("")+'</svg>';
+  const {c,start,step,hourly}=errBuckets(errs), n=c.length, mx=Math.max(1,...c), W=900, H=72, bw=W/n, w=Math.max(2,Math.min(bw*.5,20));
+  const when=t=>new Date(t).toLocaleString(undefined,hourly?{month:"short",day:"numeric",hour:"numeric"}:{month:"short",day:"numeric"});
+  return '<svg class="echart" width="100%" viewBox="0 0 '+W+' '+(H+24)+'" role="img" aria-label="'+esc("Errors over time, by "+(hourly?"hour":"day")+": "+fmtN(errs.length)+" in all, at most "+fmtN(mx)+" in one "+(hourly?"hour":"day"))+'">'+
+    '<line x1="0" x2="'+W+'" y1="'+(H+.5)+'" y2="'+(H+.5)+'" stroke="var(--border)"/>'+
+    c.map((v,i)=>{ if(!v) return ""; const h=Math.max(3,v/mx*H);
+      return '<path d="'+barD(i*bw+(bw-w)/2,H-h,w,h)+'" style="fill:var(--barfail)"><title>'+esc(when(start+i*step))+': '+v+' error'+(v===1?"":"s")+'</title></path>'; }).join("")+
+    '<text class="eax" x="0" y="'+(H+20)+'">'+esc(when(start))+'</text><text class="eax" x="'+W+'" y="'+(H+20)+'" text-anchor="end">'+esc(when(start+(n-1)*step))+'</text></svg>';
 }
 $("#errView").addEventListener("change",ev=>{ if(ev.target.id==="eShowSup"){ S.showSup=ev.target.checked; render(); } });
 // for a policy rule the whole message is wanted (up to 100 characters), cut before any long id
@@ -1386,7 +1405,7 @@ function renderErrorsView(C){
     '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:12px 0 8px"><span class="ctl">'+fmtN(errs.length)+' error'+(errs.length===1?"":"s")+(on?" matching your filters":" in the window")+'</span>'+(kn? '<label class="ctl"><input type="checkbox" id="eShowSup"'+(S.showSup?" checked":"")+'> show the '+fmtN(kn)+' known error'+(kn===1?"":"s")+' that rules hide <a class="lnk" href="#/policy">(Policy)</a></label>' : "")+'<span class="spacer"></span>'+
     (errs.length?'<button id="errAsk" class="ghost">Ask Iris about these</button><button id="errCsv" class="ghost">Export CSV</button>':'')+'</div>'+
     (errs.length? '<div class="scroll"><table><tr><th>Time</th><th>Type</th><th>Result</th><th>App</th><th>Person</th><th>Reason</th><th></th></tr>'+
-      errs.slice(0,shown).map((e,i)=>{ const r=idRefs(e)[0], rs=normErr(reasonOf(e)); return '<tr><td class="mono">'+esc(stamp(e.published))+'</td><td><span class="cpill">'+esc(CATS[catOf(e)])+'</span></td><td><span class="pill f">'+esc(e.outcome&&e.outcome.result||"—")+'</span>'+(supOf(e)? ' <span class="cpill known" title="Hidden by a rule: '+esc((supOf(e).name||supOf(e).match.include||"")+", "+supOf(e).why)+'">Known</span>' : "")+'</td><td>'+esc(appOf(e)||"—")+'</td><td>'+esc(r? r[0] : "—")+'</td><td title="'+esc(rs)+'">'+esc(rs.length>140? rs.slice(0,140)+"…" : rs)+'</td>'+
+      errs.slice(0,shown).map((e,i)=>{ const r=idRefs(e)[0], rs=normErr(reasonOf(e)); return '<tr><td class="mono">'+esc(stamp(e.published))+'</td><td><span class="cpill">'+esc(CATS[catOf(e)])+'</span></td><td><span class="pill f">'+esc(RESW[e.outcome&&e.outcome.result]||e.outcome&&e.outcome.result||"—")+'</span>'+(supOf(e)? ' <span class="cpill known" title="Hidden by a rule: '+esc((supOf(e).name||supOf(e).match.include||"")+", "+supOf(e).why)+'">Known</span>' : "")+'</td><td>'+esc(appOf(e)||"—")+'</td><td>'+esc(r? r[0] : "—")+'</td><td title="'+esc(rs)+'">'+esc(rs.length>140? rs.slice(0,140)+"…" : rs)+'</td>'+
         '<td class="rowact"><button class="ghost" data-eexplain="'+i+'">Explain</button>'+(supOf(e)||!(S.live&&S.policy.meta.canEdit)? "" : '<button class="ghost" data-eknown="'+i+'" title="Mark errors like this as known and expected, for everyone">Mark as known</button>')+'<button class="ghost" data-ehide="'+i+'" title="Hide errors like this one, just for you, just for now">Hide</button></td></tr>'; }).join("")+'</table></div>'+
       '<div style="display:flex;gap:8px;margin-top:8px">'+(shown<errs.length?'<button class="ghost" data-emore="1">Show '+Math.min(50,errs.length-shown)+' more ('+fmtN(errs.length-shown)+' left)</button>':"")+((S.errShown||50)>50&&errs.length>50?'<button class="ghost" data-eless="1">Show fewer</button>':"")+'</div>'
     : '<div class="empty">'+(on?"No errors match these filters in this window. Try removing a filter.":"No errors in this window.")+'</div>');
@@ -1778,7 +1797,7 @@ function renderApp(){
     (S.asource==="okta"?'<button id="arefresh" class="ghost">Refresh from Okta</button>':"")+
     '<button id="aask" class="ghost">Ask Iris about this app</button><button id="aexp" class="ghost">Export CSV</button></div>'+
     '<div class="scroll"><table><tr><th>Time</th><th>Result</th><th>Event</th><th>Person</th><th>Source</th><th>Reason</th></tr>'+
-    (errs.slice(0,50).map(e=>{ const r=idRefs(e)[0]; return '<tr><td class="mono">'+esc(stamp(e.published))+'</td><td><span class="pill f">'+esc(e.outcome&&e.outcome.result||"—")+'</span></td><td class="mono">'+esc(e.eventType)+'</td><td>'+esc(r? r[0] : "—")+'</td><td class="mono">'+esc(e.ip? e.ip+(e.city&&e.city!=="null"?", "+e.city:"") : "—")+'</td><td title="'+esc(e.outcome&&e.outcome.reason||"")+'">'+esc(normErr(e.outcome&&e.outcome.reason||""))+'</td></tr>'; }).join("")||'<tr><td colspan="6" class="empty">No errors.</td></tr>')+
+    (errs.slice(0,50).map(e=>{ const r=idRefs(e)[0]; return '<tr><td class="mono">'+esc(stamp(e.published))+'</td><td><span class="pill f">'+esc(RESW[e.outcome&&e.outcome.result]||e.outcome&&e.outcome.result||"—")+'</span></td><td class="mono">'+esc(e.eventType)+'</td><td>'+esc(r? r[0] : "—")+'</td><td class="mono">'+esc(e.ip? e.ip+(e.city&&e.city!=="null"?", "+e.city:"") : "—")+'</td><td title="'+esc(e.outcome&&e.outcome.reason||"")+'">'+esc(normErr(e.outcome&&e.outcome.reason||""))+'</td></tr>'; }).join("")||'<tr><td colspan="6" class="empty">No errors.</td></tr>')+
     '</table></div>'+(errs.length>50?'<div class="empty">Showing the 50 most recent.</div>':"");
   $("#aask").onclick=()=>ask("Help me troubleshoot the errors for the app “"+app.name+"”. What is going wrong and what should I check in Okta?");
   $("#aexp").onclick=()=>exportCsv(errs);
@@ -2249,7 +2268,8 @@ const ICONS={slack:'<path d="M4 9h16M4 15h16M10 3L8 21M16 3l-2 18"/>',okta:'<cir
   devices:'<rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>'};
 const integIcon=id=> id==="iris"? '<svg viewBox="0 0 24 24" class="irisface" aria-hidden="true"><use href="#iris-hi"/></svg>' : '<svg viewBox="0 0 24 24" aria-hidden="true">'+ICONS[id]+'</svg>';
 const INTEG_GROUPS=[["Notifications","Where alerts are sent."],["Data sources","Where Sightline reads its information from."],["AI","What powers Iris."]];
-const stateChip=st=>({connected:'<span class="gchip ok">\u2713 Connected</span>',connect:'<span class="gchip">+ Connect</span>',soon:'<span class="gchip">Coming soon</span>',problem:'<span class="gchip warn">Needs attention</span>',sample:'<span class="gchip">Sample data</span>'})[st];
+const CHK='<svg class="chk" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6.5l2.2 2.2 4.8-5.2"/></svg>';
+const stateChip=st=>({connected:'<span class="gchip ok">'+CHK+'Connected</span>',connect:'<span class="gchip">Not connected</span>',soon:'<span class="gchip">Coming soon</span>',problem:'<span class="gchip warn">Needs attention</span>',sample:'<span class="gchip">Sample data</span>'})[st];
 function integList(){
   const st=S.stat||{}, sl=S.geo.slack, slackOn=!!(sl&&sl.configured)||(!sl&&!!S.slackOn);
   return [
@@ -2635,7 +2655,7 @@ function googleShown(){
 function setGoogleSort(k){ S.gcap=25; const cur=gSortState(); S.gsort= cur.key===k? {key:k,dir:cur.dir==="asc"?"desc":"asc"} : {key:k,dir:k==="app"?"asc":"desc"}; try{ prefs.gsort=S.gsort; savePrefs(); }catch(_){} renderGoogleView(); }
 function approvalBadge(a){ const st=approvalOf(a).state, t={approved:"Approved",drift:"New access",expired:"Review due",flagged:"Not allowed"}[st]; return t? '<span class="gb '+st+'" title="'+esc({approved:"Reviewed and approved for this access",drift:"Approved, but it now has access the approval did not cover",expired:"The approval has expired: review it again",flagged:"Marked as not allowed"}[st])+'">'+t+'</span>' : ""; }
 function reviewSection(a){
-  const ap=approvalOf(a), r=ap.ap, can=S.live&&S.policy.meta.canEdit, by=r? esc(r.decidedBy||"unknown")+(r.decidedVerified?" ✓":" (unverified)")+" on "+esc(fmtDate(Date.parse(r.decidedAt))) : "";
+  const ap=approvalOf(a), r=ap.ap, can=S.live&&S.policy.meta.canEdit, by=r? esc(r.decidedBy||"unknown")+(r.decidedVerified?" "+CHK:" (unverified)")+" on "+esc(fmtDate(Date.parse(r.decidedAt))) : "";
   const line={none:"Not reviewed yet.",approved:"Approved by "+by+": "+(r&&esc(r.why))+(r&&r.expiresAt? " Review again by "+esc(fmtDate(Date.parse(r.expiresAt)))+"." : ""),
     drift:"Approved by "+by+", but it now also has access the approval did not cover: <b>"+(ap.extra||[]).map(x=>esc(shortScope(x))).join(", ")+"</b>. Review it again.",
     expired:"Approved by "+by+", but that approval expired on "+(r&&r.expiresAt? esc(fmtDate(Date.parse(r.expiresAt))) : "")+". Review it again.",flagged:"Marked <b>not allowed</b> by "+by+": "+(r&&esc(r.why))}[ap.state];
@@ -2933,7 +2953,7 @@ function describeMatch(m){
   const p=[]; if(m.include) p.push("the reason contains “"+m.include+"”"); if(m.apps&&m.apps.length) p.push("in "+m.apps.join(", ")); if(m.eventType) p.push("event type contains “"+m.eventType+"”");
   if(m.person) p.push("for "+m.person); if(m.cats&&m.cats.length) p.push(m.cats.map(c=>CATS[c]).join(" or ")); if(m.results&&m.results.length) p.push(m.results.join(" or ").toLowerCase()); return p.join("; ")||"—";
 }
-const whoHTML=(name,verified,when)=>esc(name||"unknown")+(verified? ' <span title="Signed in through your organisation’s sign-in, so this name is verified">✓</span>' : ' <span class="who" title="This name was typed by the person and could not be verified">(unverified)</span>')+'<div class="who">'+esc(fmtDate(Date.parse(when)))+'</div>';
+const whoHTML=(name,verified,when)=>esc(name||"unknown")+(verified? ' <span title="Signed in through your organisation’s sign-in, so this name is verified">'+CHK+'</span>' : ' <span class="who" title="This name was typed by the person and could not be verified">(unverified)</span>')+'<div class="who">'+esc(fmtDate(Date.parse(when)))+'</div>';
 function stChip(r){ const st=ruleState(r); const t={active:"Active",soon:"Expires "+fmtDate(Date.parse(r.expiresAt)),expired:"Expired "+fmtDate(Date.parse(r.expiresAt)),off:"Off"}[st]; return '<span class="st '+st+'">'+esc(t)+'</span>'+(st==="active"&&r.expiresAt? '<div class="who">until '+esc(fmtDate(Date.parse(r.expiresAt)))+'</div>' : st==="active"?'<div class="who">no expiry</div>':""); }
 const expOptions=(cur,def,canNever)=>[[30,"30 days"],[90,"90 days"],[180,"6 months"],[365,"1 year"]].concat(canNever? [[0,"never expires"]] : []).map(([d,l])=>'<option value="'+d+'"'+(cur===undefined&&d===def?" selected":cur===d?" selected":"")+'>'+l+'</option>').join("");
 const expValue=v=>{ v=+v; return v===-1? undefined : v>0? new Date(Date.now()+v*864e5).toISOString() : null; };
@@ -2989,7 +3009,7 @@ function renderPolicy(){
     body.innerHTML='<h2>Audit log</h2><p class="hint">'+(rb2? "Sign-ins, refused requests, and every change to policy and alert rules: who, what, when and from where. " : "Every change to the policy: who, what and why. ")+'A tick means the name came through your organisation’s sign-in; “unverified” means it was typed.</p>'+
       (rb2? '<div class="fb-row" style="margin:8px 0"><label class="ctl">Show <select id="auCat" class="fin">'+[["","Everything"],["auth","Sign-ins and sessions"],["policy","Policy changes"],["alerts","Alert rule changes"],["access","Refused requests"]].map(([v,l])=>'<option value="'+v+'"'+((f.cat||"")===v?" selected":"")+'>'+l+'</option>').join("")+'</select></label><label class="ctl">Person <input type="text" id="auWho" class="fin" placeholder="email contains…" value="'+esc(f.actor||"")+'"></label></div>' : "")+
       (S.audit===null? '<div class="empty">Loading…</div>' : S.audit.length? '<div class="scroll"><table class="pol"><tr><th>When</th><th>Who</th><th>What</th><th>About</th>'+(rb2? '<th>From</th>':"")+'<th>Why</th></tr>'+S.audit.map(r=>
-        '<tr><td class="mono">'+esc(stamp(r.ts))+'</td><td>'+esc(r.who||"—")+(r.verified? ' <span title="verified">✓</span>' : r.who&&r.via!=="oidc"? ' <span class="who">(unverified)</span>' : "")+(r.role? ' <span class="st '+roleCls(r.role)+'">'+esc(r.role)+'</span>' : "")+'</td><td>'+(r.ok? "" : '<span class="st flagged">refused</span> ')+esc(ACTIONS[r.action]||r.action)+'</td><td>'+esc(r.about)+(r.match? '<div class="gsub">'+esc(describeMatch(r.match))+'</div>' : "")+(r.detail? '<div class="gsub">'+esc(r.detail)+'</div>' : "")+'</td>'+(rb2? '<td class="mono">'+esc(r.ip)+'</td>':"")+'<td>'+esc(r.why)+'</td></tr>').join("")+'</table></div>' : '<div class="empty">Nothing here yet.</div>');
+        '<tr><td class="mono">'+esc(stamp(r.ts))+'</td><td>'+esc(r.who||"—")+(r.verified? ' <span title="verified">'+CHK+'</span>' : r.who&&r.via!=="oidc"? ' <span class="who">(unverified)</span>' : "")+(r.role? ' <span class="st '+roleCls(r.role)+'">'+esc(r.role)+'</span>' : "")+'</td><td>'+(r.ok? "" : '<span class="st flagged">refused</span> ')+esc(ACTIONS[r.action]||r.action)+'</td><td>'+esc(r.about)+(r.match? '<div class="gsub">'+esc(describeMatch(r.match))+'</div>' : "")+(r.detail? '<div class="gsub">'+esc(r.detail)+'</div>' : "")+'</td>'+(rb2? '<td class="mono">'+esc(r.ip)+'</td>':"")+'<td>'+esc(r.why)+'</td></tr>').join("")+'</table></div>' : '<div class="empty">Nothing here yet.</div>');
   }
 }
 Object.assign(ACTIONS,{"auth.login":"Signed in","auth.logout":"Signed out","auth.login.failed":"Sign-in failed","auth.denied":"Sign-in refused (not in an allowed group)","auth.session.expired":"Session expired","auth.session.revoked":"Session ended by an owner","access.denied":"Refused: not allowed","alertrules.publish":"Published alert rules for everyone","alertrule.create":"Created an alert rule","alertrule.update":"Edited an alert rule","alertrule.enable":"Turned an alert rule on","alertrule.disable":"Turned an alert rule off","alertrule.delete":"Deleted an alert rule"});
