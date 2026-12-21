@@ -33,6 +33,8 @@
   --shadow-lg:0 24px 56px -16px rgba(17,24,39,.22);
   --scrim:rgba(8,10,16,.5); --knob:#ffffff;
   --ease:cubic-bezier(.22,1,.36,1);
+  --side:#0b0d13; --side-line:#0b0d13; --side-2:#151922; --side-3:#1b2029; --side-edge:#2a303c;
+  --side-text:#a3a9b8; --side-hi:#eef0f5; --side-mute:#7d8597; --side-accent:#2dd4bf; --side-bad:#ef6467; --side-on-bad:#2a0a0a;
   --font-sans:"IBM Plex Sans",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
   --font-mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
   color-scheme:light;
@@ -45,6 +47,7 @@
     --ok:#4cc38a; --ok-soft:#11291d; --warn:#e8aa4a; --warn-soft:#2e2310;
     --bad:#ef6467; --bad-soft:#341719; --on-bad:#2a0a0a;
     --bar:#363c4a; --barfail:#e5484d; --rank:#5b6375;
+    --side:#07080c; --side-line:#1a1e27;
     --shadow-sm:0 1px 2px rgba(0,0,0,.3);
     --shadow:0 12px 28px -8px rgba(0,0,0,.5);
     --shadow-lg:0 28px 64px -16px rgba(0,0,0,.6);
@@ -58,6 +61,7 @@
   --ok:#4cc38a; --ok-soft:#11291d; --warn:#e8aa4a; --warn-soft:#2e2310;
   --bad:#ef6467; --bad-soft:#341719; --on-bad:#2a0a0a;
   --bar:#363c4a; --barfail:#e5484d; --rank:#5b6375;
+  --side:#07080c; --side-line:#1a1e27;
   --shadow-sm:0 1px 2px rgba(0,0,0,.3);
   --shadow:0 12px 28px -8px rgba(0,0,0,.5);
   --shadow-lg:0 28px 64px -16px rgba(0,0,0,.6);
@@ -73,22 +77,37 @@ header.top .sub{color:var(--muted);font-size:12px;white-space:nowrap;overflow:hi
 header.top .ttl{min-width:0;flex:0 1 auto}header.top h1{white-space:nowrap}
 .hsw{position:relative;display:flex;flex:0 1 260px;min-width:120px}#hsearch{flex:1;min-width:0;padding-right:32px}.hkey{position:absolute;right:8px;top:50%;transform:translateY(-50%);pointer-events:none}
 .spacer{flex:1}
+header.top .sub{display:flex;align-items:center;gap:8px}
+.livedot{flex:none;width:6px;height:6px;border-radius:50%;background:var(--ok);position:relative}
+.livedot::after{content:"";position:absolute;inset:-3px;border-radius:50%;border:1px solid var(--ok);opacity:0;animation:livering 2.4s var(--ease) infinite}
+.livedot.bad{background:var(--bad)}.livedot.bad::after{border-color:var(--bad)}.livedot.wait{background:var(--warn)}.livedot.wait::after,.livedot.off::after{display:none}.livedot.off{background:var(--rank)}
+@keyframes livering{0%{transform:scale(.6);opacity:.7}70%{transform:scale(1.6);opacity:0}100%{transform:scale(1.6);opacity:0}}
+@media (prefers-reduced-motion:reduce){.livedot::after{animation:none;display:none}}
+.seg{display:inline-flex;flex:none;padding:2px;gap:2px;border-radius:8px;background:var(--surface2);border:1px solid var(--border)}
+.seg button{border:none;background:transparent;color:var(--text2);padding:4px 12px;border-radius:6px;font-size:13px;line-height:20px;white-space:nowrap}
+.seg button:hover{background:transparent;color:var(--text)}
+.seg button[aria-pressed="true"]{background:var(--surface);color:var(--text);font-weight:500;box-shadow:var(--shadow-sm),inset 0 0 0 1px var(--border)}
+.ctl.winsel{display:none}
+@media (max-width:1180px){.seg{display:none}.ctl.winsel{display:flex}}
+@media (max-width:1560px){html.assist .seg{display:none}html.assist .ctl.winsel{display:flex}}
 /* ---- app shell ---- */
 :root{--navw:236px;--aw:0px;--aw-set:460px}                       /* --aw is the assistant column (0 when closed), --aw-set the width it opens to */
 .shell{display:grid;grid-template-columns:var(--navw) minmax(0,1fr) var(--aw);min-height:100vh}
 html.assist{--aw:var(--aw-set)}
 .shell.collapsed{--navw:68px}
-.side{position:sticky;top:0;height:100vh;display:flex;flex-direction:column;gap:8px;padding:16px 12px;background:var(--surface);border-right:1px solid var(--border);overflow-x:hidden;overflow-y:auto;z-index:20}
-.brand{display:flex;align-items:center;gap:8px;padding:4px 8px 16px;text-decoration:none;color:var(--text)}
+.side{position:sticky;top:0;height:100vh;display:flex;flex-direction:column;gap:0;padding:16px 12px;background:var(--side);border-right:1px solid var(--side-line);color:var(--side-text);overflow-x:hidden;overflow-y:auto;z-index:20;color-scheme:dark}
+.brand{display:flex;align-items:center;gap:12px;padding:4px 8px 8px;text-decoration:none;color:var(--side-hi)}
 .brand .logo{flex:none;width:34px;height:34px}.brand b{display:block;font-size:16px;font-weight:600;white-space:nowrap}
-.brand small{display:block;font:12px/16px var(--font-mono);color:var(--muted);max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.navgrp{display:flex;flex-direction:column;gap:2px}.navgrp.bottom{margin-top:auto;border-top:1px solid var(--border);padding-top:8px}
-.navi{display:flex;align-items:center;gap:12px;width:100%;padding:8px 8px;border-radius:8px;border:none;background:transparent;color:var(--text2);font:inherit;font-size:14px;font-weight:400;text-decoration:none;cursor:pointer;text-align:left;position:relative;white-space:nowrap}
-.navi svg{flex:none;width:18px;height:18px;color:var(--muted);fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
-.navi:hover{background:var(--surface2);color:var(--text);border:none}.navi:hover svg{color:var(--text2)}.navi.active{background:var(--surface2);color:var(--text);font-weight:500;box-shadow:inset 0 0 0 1px var(--border)}.navi.active svg{color:var(--accent)}
-.navi:focus-visible,.iconbtn:focus-visible,.brand:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.navbadge{margin-left:auto;background:var(--bad);color:var(--on-bad);border-radius:99px;font-size:11px;font-weight:500;padding:1px 8px;min-width:20px;text-align:center}
-.shell.collapsed .nl,.shell.collapsed .bt{display:none}.shell.collapsed .brand{justify-content:center;padding-left:0;padding-right:0}
+.brand small{display:block;font:12px/16px var(--font-mono);color:var(--side-mute);max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.navgrp{display:flex;flex-direction:column;gap:2px}.navgrp.bottom{margin-top:auto;border-top:1px solid var(--side-3);padding-top:8px}
+.navlab{font-size:12px;line-height:16px;color:var(--side-mute);padding:24px 8px 8px;white-space:nowrap}
+.navi{display:flex;align-items:center;gap:12px;width:100%;padding:8px 8px;border-radius:8px;border:none;background:transparent;color:var(--side-text);font:inherit;font-size:14px;font-weight:400;text-decoration:none;cursor:pointer;text-align:left;position:relative;white-space:nowrap}
+.navi svg{flex:none;width:18px;height:18px;color:var(--side-mute);fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.navi:hover{background:var(--side-2);color:var(--side-hi);border:none}.navi:hover svg{color:var(--side-text)}.navi.active{background:var(--side-3);color:var(--side-hi);font-weight:500;box-shadow:inset 0 0 0 1px var(--side-edge)}.navi.active svg{color:var(--side-accent)}
+.iconbtn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.navi:focus-visible,.brand:focus-visible{outline:2px solid var(--side-accent);outline-offset:-2px}
+.navcount{margin-left:auto;font:12px/16px var(--font-mono);color:var(--side-mute)}
+.navbadge{margin-left:auto;background:var(--side-bad);color:var(--side-on-bad);border-radius:99px;font-size:11px;font-weight:500;padding:1px 8px;min-width:20px;text-align:center}
+.shell.collapsed .nl,.shell.collapsed .bt,.shell.collapsed .navcount{display:none}.shell.collapsed .navlab{font-size:0;line-height:0;padding:0;margin:12px 8px;border-top:1px solid var(--side-3)}.shell.collapsed .brand{justify-content:center;padding-left:0;padding-right:0}
 .shell.collapsed .navi{justify-content:center;padding:8px 0}.shell.collapsed .navbadge{position:absolute;top:2px;right:8px;margin:0;font-size:11px;padding:0 4px;min-width:16px}
 .shell.collapsed #navCollapse svg{transform:rotate(180deg)}
 .content{min-width:0;display:flex;flex-direction:column}
@@ -204,7 +223,7 @@ button:disabled{opacity:.5;cursor:not-allowed}
 html.assist .drawer{visibility:visible;transition-delay:0s}
 .drawer .dclose{position:absolute;top:10px;right:12px;z-index:2;background:transparent;border:none}
 #toasts{position:fixed;right:calc(18px + var(--aw));bottom:18px;display:flex;flex-direction:column;gap:8px;z-index:80;max-width:min(380px,calc(100% - 36px))}
-@media (max-width:900px){:root{--navw:68px}.nl,.bt,.navsoon{display:none}.navi{justify-content:center;padding:8px 0}.brand{justify-content:center}header.top{padding:8px 16px;flex-wrap:wrap}main{padding:16px 16px 40px}.hsw{min-width:0;flex:1}}
+@media (max-width:900px){:root{--navw:68px}.nl,.bt,.navsoon,.navcount{display:none}.navlab{font-size:0;line-height:0;padding:0;margin:12px 8px;border-top:1px solid var(--side-3)}.navi{justify-content:center;padding:8px 0}.brand{justify-content:center}header.top{padding:8px 16px;flex-wrap:wrap}main{padding:16px 16px 40px}.hsw{min-width:0;flex:1}}
 @media (max-width:899px){.shell{grid-template-columns:var(--navw) minmax(0,1fr)}html.assist{--aw:0px}
   .drawer{position:fixed;top:0;right:0;bottom:0;height:auto;width:min(440px,100%);transform:translateX(104%);box-shadow:var(--shadow-lg);transition:transform .32s cubic-bezier(.2,.8,.2,1),visibility 0s linear .32s}
   html.assist .drawer{transform:none;transition-delay:0s}.drawer>.chat{min-width:0}}
@@ -241,7 +260,7 @@ main{padding:20px 24px 48px;max-width:1560px;width:100%;margin:0 auto}
 .card .hint{font-size:13px;color:var(--muted);margin:0 0 12px}
 .banner{background:var(--warn-soft);color:var(--text);border:1px solid var(--warn);border-radius:8px;padding:8px 12px;font-size:13px}
 .banner.info{background:var(--surface);color:var(--text2);border-color:var(--border);display:flex;flex-direction:column;gap:8px}.banner .prog{height:4px;border-radius:2px;background:var(--surface2);overflow:hidden}.banner .prog i{display:block;height:100%;background:var(--accent)}
-.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));background:var(--surface);border:1px solid var(--border);border-radius:12px;overflow:hidden}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(136px,1fr));background:var(--surface);border:1px solid var(--border);border-radius:12px;overflow:hidden}
 .kpi{padding:16px 20px;box-shadow:inset 1px 0 0 var(--border)}.kpi:first-child{box-shadow:none}
 .kpi .l{font-size:13px;color:var(--text2)}
 .kpi .v{font-size:28px;line-height:32px;font-weight:500;margin-top:8px;font-variant-numeric:tabular-nums}
@@ -332,6 +351,60 @@ kbd{font:11px/16px var(--font-mono);color:var(--muted);border:1px solid var(--bo
 .mrow .sample{grid-column:2;font-style:normal;font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mrow select{width:100%}
 .mact{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+/* ---- Overview: a sentence first, then the figures, then the chart with what needs attention beside it ---- */
+#view-overview{gap:24px}
+.ovhead{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:16px 32px;padding-top:8px}
+.ovtext{min-width:0;max-width:820px}
+.ovstatus{margin:0;font-size:28px;line-height:36px;font-weight:500;letter-spacing:-.01em;display:flex;align-items:center;gap:12px}
+.ovstatus::before{content:"";flex:none;width:10px;height:10px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 4px var(--ok-soft)}
+.ovstatus.bad::before{background:var(--bad);box-shadow:0 0 0 4px var(--bad-soft)}.ovstatus.warn::before{background:var(--warn);box-shadow:0 0 0 4px var(--warn-soft)}.ovstatus.wait::before{background:var(--rank);box-shadow:0 0 0 4px var(--surface2)}
+.ovstory{margin:8px 0 0;font-size:15px;line-height:24px;color:var(--text2)}.ovstory b{font-weight:500;color:var(--text)}
+.ovsrc{list-style:none;margin:0;padding:0 0 4px;display:flex;flex-wrap:wrap;gap:8px 16px;font-size:12px;color:var(--text2)}
+.ovsrc li{display:inline-flex;align-items:center;gap:8px}.ovsrc li::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--sc,var(--ok))}
+.ovsrc a{color:inherit;text-decoration:underline;text-decoration-color:var(--border);text-underline-offset:3px}.ovsrc a:hover{text-decoration-color:currentColor}
+#view-overview .fb:not(:has(.fin)){background:transparent;border-color:transparent;padding:0}
+.kpi .dd{font-size:12px;color:var(--muted);margin-top:2px}.kpi .dd.up{color:var(--bad)}.kpi .dd.down{color:var(--ok)}
+.ovgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px}
+@media (max-width:600px){.ovstatus{font-size:22px;line-height:30px}.ovstory{font-size:14px;line-height:22px}}
+.ovchart,.ovapps{grid-column:span 2}.ovrsn{align-self:start}.ovlatest{grid-column:1/-1}
+@media (max-width:1180px){.ovgrid{grid-template-columns:minmax(0,1fr)}.ovchart,.ovapps,.ovlatest{grid-column:auto}}
+@media (max-width:1680px){html.assist .ovgrid{grid-template-columns:minmax(0,1fr)}html.assist .ovchart,html.assist .ovapps,html.assist .ovlatest{grid-column:auto}}
+.chead{display:flex;align-items:baseline;gap:8px 12px;flex-wrap:wrap;margin-bottom:16px}.chead h2{margin:0}.chead .legend{margin:0}
+.csub{font:12px var(--font-mono);color:var(--muted)}
+.card.tcard{padding:20px 8px 8px}.tcard .chead{padding:0 12px;margin-bottom:8px}.tcard>div>.empty{padding:8px 12px 12px}
+.tlbox{position:relative}
+.tlax{font:11px var(--font-mono);fill:var(--muted)}.tlann{font:12px var(--font-sans);fill:var(--text2)}
+.tlempty{height:320px;display:flex;align-items:center;justify-content:center}
+.tltip{position:absolute;top:24px;left:0;z-index:2;pointer-events:none;display:flex;flex-direction:column;gap:2px;padding:8px 12px;border-radius:8px;background:var(--surface);border:1px solid var(--border);box-shadow:var(--shadow);font-size:12px;line-height:18px;white-space:nowrap}
+.tltip[hidden]{display:none}.tltip b{font-weight:500}.tltip span{color:var(--text2)}.tltip .f{color:var(--bad)}
+.ovattn{display:flex;flex-direction:column}#attention{flex:1;display:flex;flex-direction:column}
+.attn{list-style:none;margin:0 -8px;padding:0;display:flex;flex-direction:column}
+.attn li+li{border-top:1px solid var(--border)}
+.aitem{display:flex;align-items:flex-start;gap:12px;width:100%;padding:12px 8px;border:none;border-radius:8px;background:transparent;color:var(--text);text-align:left;font:inherit;line-height:20px;cursor:pointer}
+.aitem:hover{background:var(--surface2)}
+.adot{flex:none;width:8px;height:8px;border-radius:50%;margin-top:6px;background:var(--rank)}.aitem.bad .adot{background:var(--bad)}.aitem.warn .adot{background:var(--warn)}
+.abody{min-width:0;flex:1;display:flex;flex-direction:column;gap:2px}.abody b{font-weight:500}.abody span{font-size:13px;color:var(--text2);overflow-wrap:anywhere}
+.abody code{font:12px/18px var(--font-mono);color:var(--muted);overflow-wrap:anywhere}
+.aitem small{flex:none;font-size:12px;color:var(--muted);white-space:nowrap}
+.allclear{flex:1;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:8px;padding:16px 0}
+.allclear b{font-size:15px;font-weight:500}.allclear p{margin:0;font-size:13px;color:var(--text2)}
+.okmark{width:36px;height:36px;border-radius:50%;border:1px solid var(--border);display:flex;align-items:center;justify-content:center;color:var(--ok)}
+.okmark svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.afoot{margin:12px 0 0;padding-top:12px;border-top:1px solid var(--border);font-size:12px;color:var(--muted)}
+.afoot .lnk{margin:0;display:inline}
+.askbtn{margin-top:12px;display:flex;align-items:center;justify-content:center;gap:8px;width:100%;font-weight:500}
+.askbtn svg{width:18px;height:18px;color:var(--accent)}
+.dtable{border-collapse:separate;border-spacing:0}
+.dtable th{padding:8px 12px}.dtable td{padding:8px 12px;vertical-align:baseline}
+.dtable tbody tr:last-child td{border-bottom:none}.dtable tbody tr:hover td{background:var(--surface2)}
+.dtable .num{text-align:right}.dtable td.mono{font:12px/20px var(--font-mono);color:var(--text2);white-space:nowrap}
+.dtable td.ev{color:var(--text)}.dtable td.res{font-weight:500}.dtable td.res.bad{color:var(--bad)}.dtable td.res.warn{color:var(--warn)}
+.dtable td.num.mono{font-size:13px;color:var(--text)}
+.dtable .rsn{color:var(--text2)}.clamp{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}.dtable span.lnk{margin-left:0}.dtable td:first-child{white-space:nowrap}.strong{color:var(--text);font-weight:500}
+.sdot{display:inline-block;width:6px;height:6px;border-radius:50%;margin-right:8px;vertical-align:2px;background:var(--rank)}.sdot.bad{background:var(--bad)}.sdot.warn{background:var(--warn)}
+.lnk.strong{color:var(--text);text-decoration:none}.lnk.strong:hover{text-decoration:underline}
+.lnk.quiet{color:inherit;text-decoration:none}.lnk.quiet:hover{color:var(--text);text-decoration:underline}
+.lnk.code{font:12px var(--font-mono)}
 </style>
 </head>
 <body>
@@ -342,19 +415,22 @@ kbd{font:11px/16px var(--font-mono);color:var(--muted);border:1px solid var(--bo
       <span class="bt"><b>Sightline</b><small id="orgName">IT health</small></span>
     </a>
     <div class="navgrp">
+      <div class="navlab">Monitor</div>
       <a class="navi" href="#/overview" data-view="overview"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg><span class="nl">Overview</span></a>
-      <a class="navi" href="#/errors" data-view="errors"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg><span class="nl">Errors</span></a>
+      <a class="navi" href="#/errors" data-view="errors"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg><span class="nl">Errors</span><span class="navcount" id="navErrors" hidden></span></a>
       <a class="navi" href="#/apps" data-view="apps"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg><span class="nl">Apps</span></a>
       <a class="navi" href="#/people" data-view="people"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg><span class="nl">People</span></a>
+      <div class="navlab">Sources</div>
       <a class="navi" href="#/google" data-view="google"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg><span class="nl">Google OAuth</span></a>
       <a class="navi" href="#/devices" data-view="devices" title="Device health"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg><span class="nl">Device health</span></a>
+      <div class="navlab">Configure</div>
       <a class="navi" href="#/alerts" data-view="alerts"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg><span class="nl">Alerts</span><span class="navbadge" id="navAlerts" hidden>0</span></a>
       <a class="navi" href="#/policy" data-view="policy"><svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg><span class="nl">Policy</span><span class="navbadge" id="navPolicy" hidden>0</span></a>
+      <a class="navi" href="#/integrations" data-view="integrations" title="Integrations"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 2v5M15 2v5"/><path d="M6 7h12v4a6 6 0 0 1-12 0z"/><path d="M12 17v5"/></svg><span class="nl">Integrations</span></a>
+      <a class="navi" href="#/settings" data-view="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg><span class="nl">Data &amp; settings</span></a>
     </div>
     <div class="navgrp bottom">
       <button class="navi" id="navAssistant" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg><span class="nl">Ask Iris</span></button>
-      <a class="navi" href="#/integrations" data-view="integrations" title="Integrations"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 2v5M15 2v5"/><path d="M6 7h12v4a6 6 0 0 1-12 0z"/><path d="M12 17v5"/></svg><span class="nl">Integrations</span></a>
-      <a class="navi" href="#/settings" data-view="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg><span class="nl">Data &amp; settings</span></a>
       <button class="navi" id="navCollapse" type="button" aria-label="Collapse the menu"><svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="11 17 6 12 11 7"/><polyline points="18 17 13 12 18 7"/></svg><span class="nl">Collapse</span></button>
     </div>
   </nav>
@@ -368,7 +444,8 @@ kbd{font:11px/16px var(--font-mono);color:var(--muted);border:1px solid var(--bo
       <div class="spacer"></div>
       <span class="hsw"><input type="text" id="hsearch" placeholder="Search people and apps" autocomplete="off" aria-label="Search people and apps" aria-keyshortcuts="/"><kbd class="hkey" aria-hidden="true">/</kbd></span>
       <button type="button" id="fpill" class="fpill" hidden>Clear error filters</button>
-      <label class="ctl">Window
+      <div class="seg" id="winSeg" role="group" aria-label="Time window"><button type="button" data-win="86400000">24 hours</button><button type="button" data-win="259200000">3 days</button><button type="button" data-win="604800000">7 days</button><button type="button" data-win="2592000000">30 days</button><button type="button" data-win="0">All</button></div>
+      <label class="ctl winsel">Window
         <select id="win">
           <option value="86400000">Last 24h</option>
           <option value="259200000">Last 3 days</option>
@@ -388,31 +465,34 @@ kbd{font:11px/16px var(--font-mono);color:var(--muted);border:1px solid var(--bo
 
     <main>
       <section class="view" id="view-overview" data-view="overview">
-        <div class="vhead"><div><p class="vs">Errors, app activity and alerts for the selected window</p></div></div>
+        <div class="ovhead">
+          <div class="ovtext"><h2 class="ovstatus wait" id="ovStatus">Loading</h2><p class="ovstory" id="ovStory"></p></div>
+          <ul class="ovsrc" id="ovSrc" aria-label="Data sources"></ul>
+        </div>
         <div class="fbar" data-fbar="compact" data-fscope="dash"></div>
         <div class="kpis" id="kpis"></div>
-        <div class="card">
-          <h2>Events and failures</h2>
-          <div class="legend"><span><i class="dot" style="background:var(--bar)"></i>All events</span><span><i class="dot" style="background:var(--barfail)"></i>Failures</span></div>
-          <div class="scroll"><div id="timeline"></div></div>
+        <div class="ovgrid">
+          <section class="card ovchart" aria-labelledby="tlHead">
+            <div class="chead"><h2 id="tlHead">Events and failures</h2><span class="csub" id="tlSub"></span><span class="spacer"></span><div class="legend"><span><i class="dot" style="background:var(--bar)"></i>All events</span><span><i class="dot" style="background:var(--barfail)"></i>Failed or denied</span></div></div>
+            <div class="scroll tlbox"><div id="timeline"></div><div class="tltip" id="tlTip" hidden></div></div>
+          </section>
+          <section class="card ovattn" aria-labelledby="attnHead">
+            <div class="chead"><h2 id="attnHead">Needs attention</h2><span class="spacer"></span><a class="lnk" href="#/alerts">All alerts</a></div>
+            <div id="attention"></div>
+          </section>
+          <section class="card tcard ovapps" aria-labelledby="appsHead">
+            <div class="chead"><h2 id="appsHead">Apps with the most errors</h2><span class="spacer"></span><a class="lnk" href="#/apps">All apps</a></div>
+            <div id="topApps"></div>
+          </section>
+          <section class="card ovrsn" aria-labelledby="rsnHead">
+            <div class="chead"><h2 id="rsnHead">Top error reasons</h2></div>
+            <div class="rows" id="topReasons"></div>
+          </section>
+          <section class="card tcard ovlatest" aria-labelledby="lfHead">
+            <div class="chead"><h2 id="lfHead">Latest failures</h2><span class="spacer"></span><a class="lnk" href="#/errors">Open Errors</a></div>
+            <div id="latestFails"></div>
+          </section>
         </div>
-        <div class="two">
-          <div class="card"><h2>Apps at a glance</h2><div id="glance"></div></div>
-          <div class="card"><h2>Latest alerts</h2><div id="latestAlerts"></div></div>
-        </div>
-
-    <div class="two">
-      <div class="card">
-        <h2>Apps with the most errors</h2>
-        <p class="hint">Failures, denies and errors in the window</p>
-        <div class="rows" id="topApps"></div>
-      </div>
-      <div class="card">
-        <h2>Top error reasons</h2>
-        <p class="hint">From each event’s outcome reason</p>
-        <div class="rows" id="topReasons"></div>
-      </div>
-    </div>
 
         <div class="card" id="secCard">
           <h2>Security signals</h2>
@@ -845,26 +925,30 @@ function compute(opts){
 function render(){
   const C=compute(); S.C=C;
   const asof=S.events.length? new Date(S.ref).toLocaleString():"—";
-  $("#asof").textContent = S.events.length? `${fmtN(S.events.length)} events loaded, as of ${asof}` : "No data loaded";
+  renderAsof(asof);
   $("#banner").innerHTML = S.demo? '<div class="banner">Showing <b>generated sample data</b> so you can see how the dashboard behaves. Use “Load System Log” to analyze your real tenant.</div>' : (S.note? '<div class="banner'+(S.noteInfo?' info':'')+'">'+esc(S.note)+(S.noteInfo&&S.catchPct!=null?'<div class="prog" role="progressbar" aria-label="History loaded" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+(+S.catchPct)+'"><i style="width:'+Math.max(0,Math.min(100,+S.catchPct))+'%"></i></div>':'')+'</div>' : "");
 
   const rate = C.win.length? (C.fails.length/C.win.length*100):0;
   const silentN=C.tiles.filter(t=>t.status==="silent").length;
+  const pv=prevWindow(), vs=WIN_PREV[S.win]||"";
+  const evD= pv? (d=>[(d>0?"+":d<0?"\u2212":"")+Math.abs(d)+"% vs "+vs,""])(Math.round((C.win.length-pv.n)/pv.n*100)) : ["",""];
+  const rtD= pv? (d=>[(d>=0?"+":"\u2212")+Math.abs(d).toFixed(1)+" pts vs "+vs, d>=.5?"up":d<=-.5?"down":""])(rate-pv.f/pv.n*100) : ["",""];
+  const ne=$("#navErrors"); if(ne){ ne.hidden=!C.fails.length; ne.textContent=C.fails.length>9999? "9,999+" : fmtN(C.fails.length); }
   $("#kpis").innerHTML = [
-    ["Events in window",fmtN(C.win.length),"",""],
-    ["Failure rate",rate.toFixed(1)+"%",fmtN(C.fails.length)+" failed/denied"+(filterActive(S.fil)?", filtered":"")+(C.suppressed.length&&!S.showSup? ", "+fmtN(C.suppressed.length)+" known hidden":""), filterActive(S.fil)?"":(rate>8?"bad":rate>4?"warn":"ok")],
+    ["Events",fmtN(C.win.length),winText().replace(/^in /,""),"",evD[0],evD[1]],
+    ["Failure rate",rate.toFixed(1)+"%",fmtN(C.fails.length)+" failed or denied"+(filterActive(S.fil)?", filtered":"")+(C.suppressed.length&&!S.showSup? ", "+fmtN(C.suppressed.length)+" known hidden":""), filterActive(S.fil)?"":(rate>8?"bad":rate>4?"warn":"ok"),rtD[0],rtD[1]],
     ["Silent apps",S.catchingUp?"…":silentN,S.catchingUp?"waiting for history":"of "+C.tiles.length+" apps", S.catchingUp?"warn":(silentN?"bad":"ok")],
-    ["Assignment errors",fmtN(C.assignFails.length),C.users.length+" users affected"+(filterActive(S.fil)?", filtered":""), filterActive(S.fil)?"":(C.assignFails.length?"warn":"ok")],
-    ["Active users",fmtN(C.uniqueUsers),"in window",""]
-  ].map(k=>`<div class="kpi ${k[3]}"><div class="l">${k[0]}</div><div class="v">${k[1]}</div><div class="d">${k[2]}</div></div>`).join("");
+    ["Assignment errors",fmtN(C.assignFails.length),fmtN(C.users.length)+(C.users.length===1?" person":" people")+" affected"+(filterActive(S.fil)?", filtered":""), filterActive(S.fil)?"":(C.assignFails.length?"warn":"ok")],
+    ["Active people",fmtN(C.uniqueUsers),winText(),""]
+  ].map(k=>`<div class="kpi ${k[3]}"><div class="l">${k[0]}</div><div class="v">${k[1]}</div><div class="d">${k[2]}</div>${k[4]?`<div class="dd ${k[5]||""}">${esc(k[4])}</div>`:""}</div>`).join("");
 
   renderAppsPanel(C);
-  renderGlance(C); renderDataSrc(); renderFilterBars(); renderErrorsView(C);
+  renderDataSrc(); renderFilterBars(); renderErrorsView(C);
   evaluateAlerts(C); renderBell(); renderLatestAlerts(); renderPolicyBadge(); if(S.view==="policy") renderPolicy(); if(S.view==="google") renderGoogleView(true); if(S.view==="devices") renderDevicesView(true); if(S.view==="overview") renderSecuritySignals(); if(S.view==="integrations"){ const a=document.activeElement; if(!(a&&a.closest&&a.closest("#view-integrations input"))) renderIntegrations(); }          // keep the status chips current, but never while someone is typing
   updateFilterPill();
 
   renderTimeline(C);
-  bars("#topApps",C.topApps,"app",C,"apps");
+  renderOverview(C);
   bars("#topReasons",C.topReasons,"reason",C,"reasons");
 
   renderUsersTable(C);
@@ -1321,25 +1405,65 @@ function bars(sel,list,kind,C,what){
 // when the space the chart has changes (the assistant docks, the menu collapses, the window is resized), draw it again to fit
 try{ const box=$("#timeline")&&$("#timeline").parentElement; if(box&&window.ResizeObserver){ let timer=null, last=0;
   new ResizeObserver(()=>{ const w=box.clientWidth; if(w<60||Math.abs(w-last)<8) return; clearTimeout(timer); timer=setTimeout(()=>{ last=box.clientWidth; if(S.C&&S.view==="overview") renderTimeline(S.C); },120); }).observe(box); } }catch(_){}
+function niceMax(v){ if(v<=4) return 4; const p=Math.pow(10,Math.floor(Math.log10(v))); for(const m of [1,1.5,2,2.5,3,4,5,6,8,10]) if(m*p>=v) return m*p; return 10*p; }
+function tlWhen(t,hourly,long){ const d=new Date(t);
+  if(!hourly) return d.toLocaleDateString(undefined,long? {weekday:"short",month:"short",day:"numeric"} : {month:"short",day:"numeric"});
+  return d.toLocaleString(undefined,long? {weekday:"short",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"} : {weekday:"short",hour:"numeric",minute:"2-digit"}); }
 function renderTimeline(C){
-  const el=$("#timeline"); if(!C.win.length){ el.innerHTML='<div class="empty">No events.</div>'; return; }
+  const el=$("#timeline"), sub=$("#tlSub"); if(!el) return;
+  if(sub) sub.textContent= S.catchingUp&&S.catchPct!=null? "history "+(+S.catchPct)+"% loaded" : "";
+  if(!C.win.length){ S.tl=null; el.innerHTML='<div class="empty tlempty">'+(S.live? "Waiting for the first events from Okta" : "No events in this window")+'</div>'; return; }
   let t0=Infinity; for(const e of C.win){ const t=ts(e); if(t<t0) t0=t; } const t1=S.ref;
-  const hourly=(t1-t0)<=3*864e5+36e5; const step=hourly?36e5:864e5;
-  const start=Math.floor(t0/step)*step, n=Math.max(1,Math.ceil((t1-start)/step)+1);
+  const hourly=(t1-t0)<=8*864e5+36e5, step=hourly?36e5:864e5;                           // by the hour up to about a week, by the day beyond
+  const start=hourly? Math.floor(t0/step)*step : (()=>{ const d=new Date(t0); d.setHours(0,0,0,0); return +d; })();
+  const n=Math.max(1,Math.floor((t1-start)/step)+1);
   const tot=new Array(n).fill(0), bad=new Array(n).fill(0), fset=new Set(C.fails);
-  for(const e of C.win){ const i=Math.min(n-1,Math.floor((ts(e)-start)/step)); tot[i]++; if(fset.has(e)) bad[i]++; }
-  const cw=Math.floor(((el.parentElement&&el.parentElement.clientWidth)||0)), max=Math.max(...tot,1), W=Math.max(320,n*3,cw>0? cw-2 : Math.max(640,n*(hourly?14:34))), H=260, pad=24, L=40, bw=(W-L-8)/n;       // fit the card; only a very long range needs to scroll
-  let g="";
+  for(const e of C.win){ const i=Math.max(0,Math.min(n-1,Math.floor((ts(e)-start)/step))); tot[i]++; if(fset.has(e)) bad[i]++; }
+  const cw=(el.parentElement&&el.parentElement.clientWidth)||0;
+  const L=44, R=8, T=28, B=28, H=320, W=Math.max(320,n*2+L+R,cw>0? cw-2 : 900), bw=(W-L-R)/n, ph=H-T-B;   // fit the card; only a very long range needs to scroll
+  const top=niceMax(Math.max(...tot,1)), yOf=v=>T+ph-(v/top)*ph, barW=bw>=6? Math.min(bw*.7,28) : Math.max(1,bw-1), rx=barW>4? 2 : 0;
+  let grid="", sep="", g="", lab="", ann="";
+  for(const f of [0,.25,.5,.75,1]){ const y=Math.round(yOf(top*f))+.5;
+    grid+='<line x1="'+L+'" x2="'+(W-R)+'" y1="'+y+'" y2="'+y+'" stroke="var(--border)"'+(f?' stroke-dasharray="2 4"':'')+'/>'+(f===0||f===.5||f===1? '<text x="'+(L-8)+'" y="'+(y+4)+'" text-anchor="end" class="tlax">'+fmtN(Math.round(top*f))+'</text>' : ''); }
+  const multiDay=hourly&&n>48;
+  let peak=-1; for(let i=0;i<n;i++) if(bad[i]&&(peak<0||bad[i]>bad[peak])) peak=i;
   for(let i=0;i<n;i++){
-    const h=(tot[i]/max)*(H-pad-12), fh=(bad[i]/max)*(H-pad-12), x=L+i*bw, w=Math.max(2,Math.min(bw*.72,28)), xo=x+(bw-w)/2;
-    g+=`<rect x="${xo}" y="${H-pad-h}" width="${w}" height="${h}" rx="2" fill="var(--bar)"><title>${new Date(start+i*step).toLocaleString()}: ${tot[i]} events, ${bad[i]} failed</title></rect>`;
-    if(bad[i]) g+=`<rect x="${xo}" y="${H-pad-fh}" width="${w}" height="${fh}" rx="2" fill="var(--barfail)" pointer-events="none"/>`;
-    const lbl=(hourly? (i%6===0) : (n<=16||i%Math.ceil(n/12)===0));
-    if(lbl){ const d=new Date(start+i*step); g+=`<text x="${x+bw/2}" y="${H-6}" text-anchor="middle" font-size="11" font-family="var(--font-mono)" fill="var(--muted)">${hourly?String(d.getHours()).padStart(2,"0")+":00":(d.getMonth()+1)+"/"+d.getDate()}</text>`; }
+    const x=L+i*bw, xo=x+(bw-barW)/2, d=new Date(start+i*step);
+    if(tot[i]){ const h=Math.max(1,(tot[i]/top)*ph); g+='<rect x="'+xo.toFixed(1)+'" y="'+(T+ph-h).toFixed(1)+'" width="'+barW.toFixed(1)+'" height="'+h.toFixed(1)+'" rx="'+rx+'" fill="var(--bar)"/>'; }
+    if(bad[i]){ const h=Math.max(1.5,(bad[i]/top)*ph); g+='<rect x="'+xo.toFixed(1)+'" y="'+(T+ph-h).toFixed(1)+'" width="'+barW.toFixed(1)+'" height="'+h.toFixed(1)+'" rx="'+rx+'" fill="var(--barfail)"/>'; }
+    let label="";
+    if(hourly){ const hr=d.getHours();
+      if(multiDay){ if(hr===0){ label=d.toLocaleDateString(undefined,{weekday:"short"})+" "+d.getDate(); if(i) sep+='<line x1="'+(Math.round(x)+.5)+'" x2="'+(Math.round(x)+.5)+'" y1="'+T+'" y2="'+(T+ph)+'" stroke="var(--border)"/>'; } }
+      else if(hr%6===0) label= hr===0? d.toLocaleDateString(undefined,{weekday:"short"})+" "+d.getDate() : String(hr).padStart(2,"0")+":00"; }
+    else if(n<=16||i%Math.ceil(n/12)===0) label=d.toLocaleDateString(undefined,{month:"short",day:"numeric"});
+    if(label) lab+='<text x="'+(multiDay? x+4 : x+bw/2).toFixed(1)+'" y="'+(H-8)+'" text-anchor="'+(multiDay?"start":"middle")+'" class="tlax">'+esc(label)+'</text>';
   }
-  let grid=""; for(const f of [0,.5,1]){ const y=H-pad-f*(H-pad-12), v=Math.round(max*f); grid+=`<line x1="${L}" x2="${W-4}" y1="${y}" y2="${y}" stroke="var(--border)" stroke-width="1"/><text x="${L-8}" y="${y+4}" text-anchor="end" font-size="11" font-family="var(--font-mono)" fill="var(--muted)">${fmtN(v)}</text>`; }
-  el.innerHTML=`<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Events and failures over time">${grid}${g}</svg>`;
+  if(peak>=0&&bad[peak]>=3){                                                  // name the worst moment, so the chart says something before anyone hovers
+    const x=L+peak*bw+bw/2, by=T+ph-Math.max(1,(tot[peak]/top)*ph)-4, right=x>W*.6, txt="Most failures: "+fmtN(bad[peak])+", "+tlWhen(start+peak*step,hourly);
+    ann='<line x1="'+x.toFixed(1)+'" x2="'+x.toFixed(1)+'" y1="'+by.toFixed(1)+'" y2="12" stroke="var(--barfail)" stroke-dasharray="2 2"/><circle cx="'+x.toFixed(1)+'" cy="'+by.toFixed(1)+'" r="2.5" fill="var(--barfail)"/>'+
+      '<text x="'+(right? x-8 : x+8).toFixed(1)+'" y="16" text-anchor="'+(right?"end":"start")+'" class="tlann">'+esc(txt)+'</text>'; }
+  const hi='<rect id="tlHi" x="0" y="'+T+'" width="'+Math.max(2,bw).toFixed(1)+'" height="'+ph+'" rx="2" fill="var(--text)" opacity="0"/>';
+  S.tl={start,step,n,tot,bad,L,bw,W,hourly};
+  const sum=fmtN(C.win.length)+" events and "+fmtN(C.fails.length)+" failed or denied "+winText()+(peak>=0? ", the most failures "+tlWhen(start+peak*step,hourly,true) : "");
+  el.innerHTML='<svg width="'+W+'" height="'+H+'" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="'+esc(sum)+'">'+grid+sep+hi+g+ann+lab+'</svg>';
 }
+// hovering the chart shows that hour's numbers
+(function(){
+  const box=$("#timeline"), tip=$("#tlTip"); if(!box||!tip) return;
+  const hide=()=>{ tip.hidden=true; const h=$("#tlHi"); if(h) h.setAttribute("opacity","0"); };
+  box.addEventListener("mousemove",ev=>{
+    const T=S.tl, svg=box.querySelector("svg"); if(!T||!svg){ hide(); return; }
+    const r=svg.getBoundingClientRect(), k=T.W/r.width, i=Math.floor(((ev.clientX-r.left)*k-T.L)/T.bw);
+    if(i<0||i>=T.n){ hide(); return; }
+    const h=$("#tlHi"); if(h){ h.setAttribute("x",(T.L+i*T.bw).toFixed(1)); h.setAttribute("opacity",".06"); }
+    const pct=T.tot[i]? T.bad[i]/T.tot[i]*100 : 0;
+    tip.innerHTML='<b>'+esc(tlWhen(T.start+i*T.step,T.hourly,true))+'</b><span>'+fmtN(T.tot[i])+' event'+(T.tot[i]===1?"":"s")+'</span><span class="f">'+fmtN(T.bad[i])+' failed or denied'+(T.tot[i]? ' ('+(pct<10? pct.toFixed(1) : Math.round(pct))+'%)' : '')+'</span>';
+    tip.hidden=false;
+    const host=tip.parentElement, hr=host.getBoundingClientRect(), cx=(T.L+i*T.bw+T.bw/2)/k+r.left-hr.left+host.scrollLeft, tw=tip.offsetWidth, maxL=host.scrollLeft+hr.width-tw-4;
+    tip.style.left=Math.max(4,Math.min(maxL, cx+12+tw>maxL? cx-tw-12 : cx+12))+"px";
+  });
+  box.addEventListener("mouseleave",hide);
+})();
 
 /* ---------- drill-down ---------- */
 /* ---------- user lookup ---------- */
@@ -1686,12 +1810,111 @@ document.addEventListener("keydown",e=>{
   if(e.key==="/"&&!/INPUT|TEXTAREA|SELECT/.test(tag)){ e.preventDefault(); $("#hsearch").focus(); }
   if(e.key==="Escape"){ if(S.idKind) closeItemDrawer(); else openAssistant(false); }
 });
-function renderGlance(C){
-  const cnt={silent:0,slow:0,pending:0,ok:0}; C.tiles.forEach(t=>{ cnt[t.status]++; }); const total=C.tiles.length;
-  $("#glance").innerHTML= total? '<div class="sbar" role="img" aria-label="'+cnt.ok+' active, '+cnt.slow+' quiet, '+cnt.silent+' silent'+(cnt.pending?', '+cnt.pending+' waiting':'')+' of '+total+' apps">'+["ok","slow","silent","pending"].filter(k=>cnt[k]).map(k=>'<i class="'+k+'" style="flex:'+cnt[k]+'"></i>').join("")+'</div>'+
-    '<div class="glrow">'+[["ok","Active"],["slow","Quiet"],["silent","Silent"]].concat(cnt.pending? [["pending","Waiting"]] : []).map(([k,l])=>'<div><span class="pill '+APP_STATES[k].cls+'">'+l+'</span><b>'+fmtN(cnt[k])+'</b></div>').join("")+'</div><a class="lnk" href="#/apps">See all apps</a>'
-    : '<div class="empty">No apps found in the loaded events.</div>';
+function renderAsof(asof){
+  const el=$("#asof"), st=S.stat||{}; if(!el) return;
+  const at=new Date(S.ref).toLocaleTimeString(undefined,{hour:"numeric",minute:"2-digit"});
+  el.innerHTML= S.demo? '<span class="livedot wait" aria-hidden="true"></span><span>Sample data, not your tenant</span>'
+    : S.live? (st.lastError? '<span class="livedot bad" aria-hidden="true"></span><span>Okta is not updating</span>' : '<span class="livedot'+(S.catchingUp?' wait':'')+'" aria-hidden="true"></span><span>'+(S.catchingUp? 'Live, loading history' : 'Live, updated '+esc(at))+'</span>')
+    : S.events.length? '<span class="livedot off" aria-hidden="true"></span><span>'+fmtN(S.events.length)+' events from a file</span>' : '<span>No data loaded</span>';
+  el.title= S.events.length? fmtN(S.events.length)+" events held, newest "+asof : "";
 }
+/* ---------- Overview: the status line, what needs attention, and the two tables ---------- */
+const WIN_TXT={86400000:"in the last 24 hours",259200000:"in the last 3 days",604800000:"in the last 7 days",2592000000:"in the last 30 days"};
+const WIN_PREV={86400000:"previous 24 hours",259200000:"previous 3 days",604800000:"previous 7 days",2592000000:"previous 30 days"};
+const winText=()=>WIN_TXT[S.win]||"in everything loaded";
+const dayStamp=t=>new Date(t).toLocaleString(undefined,{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});
+const isCode=r=>/^[A-Z][A-Z0-9_.]{3,}$/.test(String(r||""));
+const listJoin=a=>a.length<2? (a[0]||"") : a.slice(0,-1).join(", ")+" and "+a[a.length-1];
+function shortTime(t,noSec){ const d=new Date(t); return new Date(S.ref).toDateString()===d.toDateString()? d.toLocaleTimeString(undefined,noSec? {hour:"numeric",minute:"2-digit"} : {hour:"2-digit",minute:"2-digit",second:"2-digit"}) : d.toLocaleString(undefined,{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"}); }
+function prevWindow(){       // the same length of time just before this window, only when the history held really covers it
+  if(!S.win||S.catchingUp||!S.events.length||filterActive(S.fil)) return null;
+  const a=S.ref-2*S.win, b=S.ref-S.win; let oldest=Infinity, n=0, f=0;
+  for(const e of S.events){ const t=ts(e); if(t<oldest) oldest=t; if(t>=a&&t<b){ n++; if(isFail(e)&&(S.showSup||!supOf(e))) f++; } }
+  return oldest<=a+36e5&&n? {n,f} : null;
+}
+function attentionItems(C){
+  const out=[], st=S.stat||{}, now=S.ref, gs=S.g&&S.g.status;
+  if(S.live&&st.lastError) out.push({sev:"bad",title:"Okta is not updating",body:String(st.lastError),go:"settings",story:"Okta polling is failing"});
+  if(S.g&&S.g.configured&&!S.g.demo&&gs&&gs.lastError) out.push({sev:"bad",title:"Google OAuth is not updating",body:String(gs.lastError),go:"google",story:"Google OAuth has stopped updating"});
+  if(!S.catchingUp){ const sil=C.tiles.filter(t=>t.status==="silent");
+    const back=(st.lookbackDays||7)+" days";
+    sil.slice(0,3).forEach(t=>out.push({sev:"bad",title:t.name+" is silent",body:t.ls!=null? "No activity since "+dayStamp(t.ls)+". Unused, broken or disconnected" : "No activity in the "+back+" of history held. Unused, broken or disconnected",k:"app",v:t.name,when:t.ls,story:t.name+" has had no activity "+(t.ls!=null? "since "+new Date(t.ls).toLocaleDateString(undefined,{month:"short",day:"numeric"}) : "in "+back)}));
+    if(sil.length>3) out.push({sev:"bad",title:fmtN(sil.length-3)+" more silent apps",body:sil.slice(3,6).map(t=>t.name).join(", ")+(sil.length>6?" and others":""),go:"apps"}); }
+  const fresh=S.notifs.filter(n=>n.unread&&n.type!=="silent"&&now-n.ts<864e5);
+  fresh.slice(0,3).forEach((n,i)=>out.push({sev:n.sev==="bad"?"bad":n.sev==="info"?"info":"warn",title:n.title,body:n.body,nid:n.id,when:n.ts,story:i? "" : fmtN(fresh.length)+" alert"+(fresh.length===1?"":"s")+" fired in the last 24 hours"}));
+  const ta=C.topApps[0];
+  if(ta&&ta[1]>=10&&ta[1]>=C.fails.length*.2){ const r=top(countBy(C.fails.filter(e=>appOf(e)===ta[0]),reasonOf),1)[0];
+    out.push({sev:"warn",title:ta[0]+" has "+fmtN(ta[1])+" errors",body:r? (isCode(r[0])? "Most common reason" : "Most common: "+r[0]) : "",code:r&&isCode(r[0])? r[0] : "",k:"app",v:ta[0],story:ta[0]+" has "+fmtN(ta[1])+" errors "+winText()}); }
+  if(C.users.length>=3) out.push({sev:"warn",title:fmtN(C.users.length)+" people hit assignment errors",body:"Okta could not assign or provision them to an app",go:"people",story:fmtN(C.users.length)+" people hit assignment errors"});
+  const rl=S.rl; if(rl&&rl.rejected&&rl.lastRejected&&Date.now()-rl.lastRejected<15*60000) out.push({sev:"warn",title:"Okta is rate-limiting Sightline",body:fmtN(rl.rejected)+" requests refused, the last "+ago(Date.now()-rl.lastRejected),go:"settings",story:"Okta is refusing some of Sightline's requests"});
+  const o={bad:0,warn:1,info:2}; return out.sort((a,b)=>o[a.sev]-o[b.sev]).slice(0,5);
+}
+function renderStatus(C,items){
+  const h=$("#ovStatus"), p=$("#ovStory"); if(!h||!p) return;
+  const bad=items.filter(i=>i.sev==="bad").length, warn=items.filter(i=>i.sev==="warn").length, rate=C.win.length? C.fails.length/C.win.length*100 : 0;
+  let cls="ok", head="All clear";
+  if(!S.events.length){ cls="wait"; head= S.live? "Waiting for the first events" : "No data loaded yet"; }
+  else if(bad){ cls="bad"; head= bad===1? "1 problem needs attention" : bad+" problems need attention"; }
+  else if(warn){ cls="warn"; head= warn===1? "1 thing to keep an eye on" : warn+" things to keep an eye on"; }
+  else if(S.catchingUp){ cls="wait"; head="Loading Okta history"; }
+  h.className="ovstatus "+cls; h.textContent=head;
+  const stories=items.map(i=>i.story).filter(Boolean).slice(0,2);
+  const totals='<b>'+fmtN(C.fails.length)+'</b> failed or denied event'+(C.fails.length===1?"":"s")+' '+winText()+(filterActive(S.fil)?' match your filters':'')+', <b>'+rate.toFixed(1)+'%</b> of all events';
+  let txt= !S.events.length? (S.live? "Okta is connected. Events show here as soon as they arrive." : "Connect Okta on the Integrations page, or load a System Log export on Data &amp; settings.")
+    : stories.length? esc(listJoin(stories))+". Across everything: "+totals+"."
+    : (cls==="ok"? "No problems found. " : "")+totals+".";
+  if(S.catchingUp&&S.catchPct!=null) txt+=" History is "+(+S.catchPct)+"% loaded, so older numbers are still filling in.";
+  p.innerHTML=txt;
+}
+function renderSources(){
+  const el=$("#ovSrc"); if(!el) return; const st=S.stat||{}, gs=S.g&&S.g.status, li=[];
+  const add=(c,t,href)=>li.push('<li style="--sc:var(--'+c+')">'+(href? '<a href="'+href+'">'+esc(t)+'</a>' : esc(t))+'</li>');
+  if(S.demo) add("warn","Okta: sample data"); else if(S.live) add(st.lastError?"bad":S.catchingUp?"warn":"ok", st.lastError? "Okta: not updating" : S.catchingUp? "Okta: loading history" : "Okta System Log"); else if(S.events.length) add("rank","Okta: from a file"); else add("rank","Okta: not connected","#/integrations");
+  if(S.g&&S.g.configured) add(S.g.demo?"warn":(gs&&gs.lastError)?"bad":"ok", S.g.demo? "Google: sample data" : (gs&&gs.lastError)? "Google: not updating" : "Google Workspace"); else add("rank","Google: not connected","#/integrations");
+  if(S.d&&S.d.configured===true) add("ok","osctrl devices"); else if(S.d&&S.d.configured===false) add("rank","Devices: not connected","#/integrations");
+  el.innerHTML=li.join("");
+}
+const IRIS_BTN='<svg aria-hidden="true"><use href="#iris-hi"/></svg>';
+function renderAttention(C,items){
+  const el=$("#attention"); if(!el) return; items=items||attentionItems(C);
+  const cnt={silent:0,slow:0,pending:0,ok:0}; C.tiles.forEach(t=>{ cnt[t.status]++; });
+  const foot=C.tiles.length? '<p class="afoot"><a class="lnk" href="#/apps">'+fmtN(C.tiles.length)+' apps</a>: '+fmtN(cnt.ok)+' active, '+fmtN(cnt.slow)+' quiet, '+fmtN(cnt.silent)+' silent'+(cnt.pending? ', '+fmtN(cnt.pending)+' waiting for history' : '')+'</p>' : '';
+  const askb=S.assistant? '<button type="button" class="askbtn" id="attnAsk">'+IRIS_BTN+'Ask Iris what changed today</button>' : '';
+  if(!items.length){
+    const bits=[]; if(C.tiles.length) bits.push(S.catchingUp? "silent apps are checked once the history has loaded" : "all "+fmtN(C.tiles.length)+" apps have recent activity"); bits.push("there are no unread alerts from the last 24 hours"); if(S.live) bits.push("Okta is updating");
+    const t=listJoin(bits);
+    el.innerHTML='<div class="allclear"><span class="okmark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg></span><b>Nothing needs attention</b><p>'+esc(t.charAt(0).toUpperCase()+t.slice(1))+'</p></div>'+foot+askb; return; }
+  el.innerHTML='<ul class="attn">'+items.map(it=>'<li><button type="button" class="aitem '+it.sev+'"'+(it.k? ' data-k="'+it.k+'" data-v="'+esc(it.v)+'"' : '')+(it.nid? ' data-nopen="'+esc(it.nid)+'"' : '')+(it.go? ' data-go="'+esc(it.go)+'"' : '')+'>'+
+    '<span class="adot" aria-hidden="true"></span><span class="abody"><b>'+esc(it.title)+'</b>'+(it.body? '<span>'+esc(it.body)+'</span>' : '')+(it.code? '<code>'+esc(it.code)+'</code>' : '')+'</span>'+(it.when? '<small>'+esc(ago(S.ref-it.when))+'</small>' : '')+'</button></li>').join("")+'</ul>'+foot+askb;
+}
+function renderTopAppsTable(C){
+  const el=$("#topApps"); if(!el) return;
+  if(!C.topApps.length){ el.innerHTML=emptyErrors(C,"apps"); return; }
+  const by=new Map();
+  for(const e of C.fails){ const a=appOf(e); if(!a) continue; let o=by.get(a); if(!o){ o={users:new Set(),reasons:new Map(),last:0}; by.set(a,o); }
+    const u=userOf(e); if(u) o.users.add(u); const r=reasonOf(e); if(r!=null) o.reasons.set(r,(o.reasons.get(r)||0)+1); const t=ts(e); if(t>o.last) o.last=t; }
+  const total=C.fails.length||1;
+  el.innerHTML='<div class="scroll"><table class="dtable"><thead><tr><th scope="col">App</th><th scope="col" class="num">Errors</th><th scope="col" class="num">People</th><th scope="col">Most common reason</th><th scope="col">Last error</th></tr></thead><tbody>'+
+    C.topApps.slice(0,6).map(([a,n])=>{ const o=by.get(a)||{users:new Set(),reasons:new Map(),last:0}, r=top(o.reasons,1)[0], sev=n>=total*.25? "bad" : n>=total*.1? "warn" : "";
+      return '<tr><td><span class="sdot '+sev+'" aria-hidden="true"></span><span class="lnk strong" data-k="app" data-v="'+esc(a)+'">'+esc(a)+'</span></td><td class="num mono">'+fmtN(n)+'</td><td class="num mono">'+fmtN(o.users.size)+'</td>'+
+        '<td>'+(r? '<span class="lnk quiet clamp'+(isCode(r[0])?' code':'')+'" data-k="reason" data-v="'+esc(r[0])+'" title="'+esc(r[0])+'">'+esc(r[0])+'</span>' : '—')+'</td><td class="mono">'+(o.last? esc(shortTime(o.last,true)) : '—')+'</td></tr>'; }).join("")+
+    '</tbody></table></div>';
+}
+function renderLatestFails(C){
+  const el=$("#latestFails"); if(!el) return;
+  if(!C.fails.length){ el.innerHTML=emptyErrors(C,"reasons"); return; }
+  const list=C.fails.slice().sort((a,b)=>ts(b)-ts(a)).slice(0,6);
+  el.innerHTML='<div class="scroll"><table class="dtable"><thead><tr><th scope="col">Time</th><th scope="col">Event</th><th scope="col">Result</th><th scope="col">Person</th><th scope="col">App and reason</th></tr></thead><tbody>'+
+    list.map(e=>{ const res=String((e.outcome&&e.outcome.result)||"").toUpperCase(), u=userOf(e), a=appOf(e), r=reasonOf(e);
+      return '<tr><td class="mono">'+esc(shortTime(ts(e)))+'</td><td class="mono ev">'+esc(e.eventType||"")+'</td><td class="mono res '+(res==="FAILURE"?"bad":res==="DENY"?"warn":"")+'">'+esc(res||"—")+'</td>'+
+        '<td>'+(u? '<span class="lnk quiet" data-k="user" data-v="'+esc(u)+'">'+esc(u)+'</span>' : '—')+'</td><td class="rsn"><span class="clamp" title="'+esc((a? a+": " : "")+(r||""))+'">'+(a? '<span class="strong">'+esc(a)+'</span>'+(r? ': ' : '') : '')+esc(r||"")+'</span></td></tr>'; }).join("")+
+    '</tbody></table></div>';
+}
+function renderOverview(C){ const it=attentionItems(C); renderStatus(C,it); renderSources(); renderAttention(C,it); renderTopAppsTable(C); renderLatestFails(C); }
+document.addEventListener("click",ev=>{
+  const g=ev.target.closest("[data-go]"); if(g){ go(g.dataset.go); return; }
+  if(ev.target.closest("#attnAsk")) ask("What changed today, and what should I look at first?");
+});
 function renderDataSrc(){
   const el=$("#dataSrc"); if(!el) return;
   const src=S.demo? "Sample data (generated, not real)" : S.live? "Live from Okta" : "An uploaded file";
@@ -1778,11 +2001,7 @@ function renderNotifPanel(){
     (list.length? '<div class="nlist">'+list.map(n=>notifItem(n,false)).join("")+'</div>' : '<div class="empty" style="padding:16px 16px">Nothing yet. Alert rules are checked every time the data refreshes.</div>')+
     '<div class="nfoot"><a class="lnk" href="#/alerts" id="nSeeAll">See all alerts and rules</a></div>';
 }
-function renderLatestAlerts(){
-  const el=$("#latestAlerts"), list=S.notifs.slice(0,3);
-  el.innerHTML= list.length? '<div class="nlist flat">'+list.map(n=>notifItem(n,false)).join("")+'</div><a class="lnk" href="#/alerts">All alerts and rules</a>'
-    : '<div class="empty">No alerts yet. Rules are checked every time the data refreshes.</div><a class="lnk" href="#/alerts">Set up alert rules</a>';
-}
+function renderLatestAlerts(){ if(!S.C) return; const it=attentionItems(S.C); renderStatus(S.C,it); renderAttention(S.C,it); }     // the newest alerts are part of Needs attention
 function markRead(id){ const n=S.notifs.find(x=>x.id===id); if(n&&n.unread){ n.unread=false; saveNotifs(); renderBell(); renderLatestAlerts(); if(S.view==="alerts") renderAlertsView(); } }
 function openNotif(id){
   const n=S.notifs.find(x=>x.id===id); if(!n) return; markRead(id); $("#notifPanel").hidden=true; $("#bell").setAttribute("aria-expanded","false");
@@ -2780,7 +2999,10 @@ $("#fileLog").onchange=async e=>{ const f=e.target.files[0]; if(!f) return; e.ta
   if(rows.length<2){ alert("That file doesn't look like JSON or a CSV with a header row."); return; }
   openMapper(rows,f.name); };
 $("#fileApps").onchange=async e=>{ const f=e.target.files[0]; if(!f) return; S.inventory=parseApps(await f.text()); render(); e.target.value=""; };
-$("#win").onchange=e=>{S.win=+e.target.value;render();};
+$("#win").onchange=e=>{S.win=+e.target.value;syncWinSeg();render();};
+function syncWinSeg(){ const v=String($("#win").value); document.querySelectorAll("#winSeg [data-win]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.win===v))); }
+$("#winSeg").addEventListener("click",ev=>{ const b=ev.target.closest("[data-win]"); if(!b) return; const sel=$("#win"); if(sel.value===b.dataset.win) return; sel.value=b.dataset.win; sel.dispatchEvent(new Event("change")); });
+syncWinSeg();
 $("#fpill").onclick=()=>{ const sc=pillScope(); if(sc) setFilter(sc,f=>Object.assign(f,emptyFilter())); };
 $("#sil").onchange=e=>{S.sil=+e.target.value;render();};
 
@@ -2934,8 +3156,8 @@ async function refreshLive(){
            : "";
     if(wasCatching&&!S.catchingUp){ clearTimeout(S.liveTimer); await goLive(); return; }   // history finished: reload everything once
     await refreshGoogle(st); setDeviceConfigured(st&&st.osctrl&&st.osctrl.configured); await loadPolicy(); S.slackOn=!!(st&&st.slack&&st.slack.configured); await loadServerAlerts();
-    render(); $("#asof").textContent=`Live: ${fmtN(S.events.length)} events, updated ${new Date().toLocaleTimeString()}`;
-  }catch(err){ $("#asof").textContent="Live feed error: "+err.message+", retrying"; }
+    render();
+  }catch(err){ $("#asof").innerHTML='<span class="livedot bad" aria-hidden="true"></span><span>Live feed error: '+esc(err.message)+', retrying</span>'; }
   clearTimeout(S.liveTimer); if(S.live!==false) S.liveTimer=setTimeout(refreshLive,S.catchingUp?15000:60000);
 }
 async function goLive(){ S.events=[]; S.lastTs=0; seen.clear(); S.live=true; await refreshLive(); }
