@@ -35,7 +35,7 @@ node test/alerts-unit.js | tail -1                 # the shared alert checks and
 node test/osctrl-unit.js | tail -1                 # device health score logic, plus the client against a mock osctrl server
 bash test/smoke-alerts.sh | tail -1                # shared alerts on the server with sign-in on, routed to Slack; about 6 minutes, run it detached
 bash test/smoke-geo.sh | tail -1                   # location alerts and Slack end to end; takes 2 to 5 minutes, so run it detached if your tool has a time limit
-# baseline on the current main: 89, 149, 68, 32, 26, 11 passed; google-load prints PASS lines (34, no FAIL); geo-unit 73; smoke-geo 73; alerts-unit 45; smoke-alerts 36; osctrl-unit 56; browser (run-geo-ui.sh) 108
+# baseline on the current main: 90, 149, 68, 32, 26, 11 passed; google-load prints PASS lines (34, no FAIL); geo-unit 73; smoke-geo 73; alerts-unit 45; smoke-alerts 36; osctrl-unit 56; browser (run-geo-ui.sh) 108
 # the suites share fixed ports (4010 and others), so run them one after another, never at the same time
 
 # syntax check, including the page's inline script
