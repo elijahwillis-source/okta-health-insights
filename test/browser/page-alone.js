@@ -16,10 +16,14 @@ const grant = (minutesAgo, who, app, scopes, more) => Object.assign({ id: "g" + 
 const device = (hostname, serial, more) => Object.assign({ hostname, serial, uuid: "uuid-" + serial, platform: "darwin", platformVersion: "15.1", lastSeen: new Date(NOW - 6e5).toISOString(), healthScore: 92, healthBand: "healthy" }, more);
 
 async function open({ world = {}, view = "overview", width = 1440, height = 900, reducedMotion = "reduce" } = {}) {
-  const w = Object.assign({ events: [], google: [], devices: [], spray: [], compromised: [], approvals: [], suppressions: [], assistant: true, deviceDelay: () => 0, explain: () => "What it means." }, world), calls = [];
+  const w = Object.assign({ events: [], google: [], devices: [], spray: [], compromised: [], approvals: [], suppressions: [], assistant: true, deviceWait: () => null, explain: () => "What it means." }, world), calls = [];
   const browser = await chromium.launch(), ctx = await browser.newContext({ viewport: { width, height }, colorScheme: "light", reducedMotion }), page = await ctx.newPage(), errors = [];
   await ctx.addInitScript(() => { try { localStorage.setItem("okta.pname", JSON.stringify("Dana Admin")); } catch (e) { /* ignore */ } });
+  // how many answers the page is waiting for or still reading (see quiet, below)
+  await ctx.addInitScript(() => { let n = 0; const real = window.fetch, count = p => { n++; const done = () => setTimeout(() => { n--; }, 0); p.then(done, done); return p; };
+    window.fetch = (...a) => count(real(...a).then(r => { const json = r.json.bind(r); r.json = () => count(json()); return r; })); window.__waiting = () => n; });
   page.setDefaultTimeout(5000); page.on("pageerror", e => errors.push(e.message)); await page.clock.setFixedTime(NOW);
+  if (process.env.SLOW) await (await ctx.newCDPSession(page)).send("Emulation.setCPUThrottlingRate", { rate: +process.env.SLOW });      // SLOW=8: as if the computer were 8 times slower
   const answers = {
     "/api/me": () => ({ authenticated: true, name: "Open access", email: "", role: "owner", via: "open", roleBased: false, assistantRole: "user" }),
     "/api/status": () => ({ live: true, org: "example", assistant: w.assistant, serverTime: NOW, eventCount: w.events.length, appCount: 0, lastPollOk: new Date(NOW).toISOString(), lastError: null, catchingUp: false, lookbackDays: 7, catchUp: { headCaughtUp: true, historyDone: true, pct: 100 }, lookup: true, appLookup: true,
@@ -34,13 +38,14 @@ async function open({ world = {}, view = "overview", width = 1440, height = 900,
   // the device list and one device: a name that fits several devices is refused, as the real server does
   const oneDevice = q => { const m = w.devices.filter(d => [d.uuid, d.hostname, d.serial].includes(q));
     return m.length === 1 ? { status: 200, json: { identity: m[0], os: { version: m[0].platformVersion }, health: { score: m[0].healthScore, band: m[0].healthBand, parts: {} } } } : { status: 404, json: { error: m.length ? "Several devices match that." : "No enrolled device matching that was found." } }; };
+  let held = 0; const hold = async x => { if (!x || !x.then) return x; held++; try { return await x; } finally { held--; } };      // an answer the test keeps back until it says so
   await page.route("**/*", async route => {
     const u = new URL(route.request().url()), p = u.pathname;
     if (p.startsWith("/api/")) {
       const body = route.request().postDataJSON(); calls.push({ path: p, search: u.search, body });
       const dv = /^\/api\/osctrl\/devices\/(.+)$/.exec(p);
-      if (dv) { const q = decodeURIComponent(dv[1]), a = oneDevice(q); await new Promise(r => setTimeout(r, w.deviceDelay(q))); return route.fulfill(a).catch(() => {}); }
-      if (p === "/api/explain-error") return route.fulfill({ json: { text: await w.explain(body), cached: false } }).catch(() => {});
+      if (dv) { const q = decodeURIComponent(dv[1]), a = oneDevice(q); await hold(w.deviceWait(q)); return route.fulfill(a).catch(() => {}); }
+      if (p === "/api/explain-error") return route.fulfill({ json: { text: await hold(w.explain(body)), cached: false } }).catch(() => {});
       if (p === "/api/chat") return route.fulfill({ json: { text: "Iris answers." } });
       return route.fulfill(answers[p] ? { json: answers[p]() } : { status: 404, json: { error: "not found" } });
     }
@@ -49,8 +54,13 @@ async function open({ world = {}, view = "overview", width = 1440, height = 900,
     return route.fulfill({ contentType: TYPES[path.extname(f)] || "application/octet-stream", body: fs.readFileSync(f) });
   });
   await page.goto("http://sightline.test/#/" + view); await page.waitForSelector("#kpis .kpi", { state: "attached" }).catch(e => { throw new Error("the page did not start: " + (errors[0] || e.message)); });
-  const refresh = async () => { await page.evaluate(() => document.querySelector("#btnLive").click()); await page.waitForTimeout(250); };      // what the page does by itself every minute
-  const go = async v => { await page.click('#side [data-view="' + v + '"]'); await page.waitForTimeout(150); };
-  return { page, w, calls, errors, refresh, go, close: () => browser.close() };
+  // Waits until the page is at rest: every answer has arrived and been read (except the ones the test keeps back) and nothing is moving any more.
+  // Use this instead of a fixed time: a busy computer needs longer than any number you would pick.
+  const quiet = async () => { for (let calm = 0, end = Date.now() + 20000; calm < 3;) {
+    const s = await page.evaluate(() => ({ waiting: window.__waiting(), moving: document.getAnimations().some(a => a.playState === "running" && a.effect.getComputedTiming().endTime !== Infinity) }));
+    calm = s.waiting === held && !s.moving ? calm + 1 : 0; if (Date.now() > end) throw new Error("the page did not come to rest: " + JSON.stringify(s)); await new Promise(r => setTimeout(r, 15)); } };
+  const refresh = async () => { await page.evaluate(() => document.querySelector("#btnLive").click()); await quiet(); };      // what the page does by itself every minute
+  const go = async v => { await page.click('#side [data-view="' + v + '"]'); await quiet(); };
+  return { page, w, calls, errors, quiet, refresh, go, close: () => browser.close() };
 }
 module.exports = { open, fail, grant, device, NOW };
