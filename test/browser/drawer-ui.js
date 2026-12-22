@@ -131,6 +131,9 @@ const TESTS = {
       await page.keyboard.press("Escape"); await settle(page); ok(name + ": Escape closes it and puts you back on that row", await panel(page) === null && (await at(page)).startsWith(one), await at(page));
       await row(page, two).focus(); await page.keyboard.press("Space"); await settle(page); ok(name + ": the space bar opens a row too", (await panel(page) || {}).title === two, await panel(page));
       await page.click("#idClose"); ok(name + ": the X puts you back on the row as well", (await at(page)).startsWith(two), await at(page));
+      const again = async () => { if (view === "overview") { await page.locator("#secRescan").dispatchEvent("click"); await page.waitForTimeout(300); } else if (view === "devices") { await page.locator("#dRefresh").dispatchEvent("click"); await page.waitForTimeout(300); } else { t.w.events.push(fail(1, "sam@example.com", "Box", "Insufficient licenses available")); t.w.google.push(grant(1, "kim@example.com", "PDF Tool", [DRIVE])); await t.refresh(); } };
+      await again(); ok(name + ": you stay on that row when the list is brought up to date", (await at(page)).startsWith(two), await at(page));
+      await page.mouse.move(5, 5); await row(page, one).click({ position: { x: 20, y: 10 } }); await settle(page); ok(name + ": a mouse click draws no keyboard outline", await page.evaluate(() => !document.querySelector("tr.urow:focus-visible, #itemDrawer:focus-visible")), await at(page));
       ok("no errors in the page (" + name + ")", t.errors.length === 0, t.errors); await t.close(); }));
     const t = await open({ world: world(), view: "people" }), { page } = t; await page.waitForSelector("#userTbl tr.urow");
     await row(page, "sam@").click({ position: { x: 20, y: 10 } }); await page.locator("#idBody [data-askerr]").first().click(); await page.waitForTimeout(400); await page.locator("#idBody [data-knownerr]").first().click(); await page.waitForSelector(".modal");
