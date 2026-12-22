@@ -776,6 +776,7 @@ const server = http.createServer(async (req, res) => {
       } }
     if (req.method === "GET" && url.pathname === "/hairline.js") return send(req, res, 200, fs.readFileSync(path.join(__dirname, "public", "hairline.js")), "application/javascript; charset=utf-8");   // the line drawing on the Overview's all-clear card
     if (req.method === "GET" && url.pathname === "/alerts-core.js") return send(req, res, 200, fs.readFileSync(path.join(__dirname, "public", "alerts-core.js")), "application/javascript; charset=utf-8");   // the alert logic the page shares with the server
+    if (req.method === "GET" && url.pathname === "/view-core.js") return send(req, res, 200, fs.readFileSync(path.join(__dirname, "public", "view-core.js")), "application/javascript; charset=utf-8");   // which errors are in view: the rules every page counts by
     if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) {
       // a fresh nonce per request lets the one inline script run while 'unsafe-inline' is dropped from the CSP, so an injected <script> tag is blocked
       const nonce = crypto.randomBytes(16).toString("base64");

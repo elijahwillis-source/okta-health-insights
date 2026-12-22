@@ -38,6 +38,7 @@ check "wrong password -> 401"      401 "$(code -u admin:nope localhost:8099/api/
 check "dashboard HTML served"      200 "$(code $A localhost:8099/)"
 check "the page's fonts are served without a password, as woff2" "200 font/woff2" "$(curl -s -o /dev/null -w '%{http_code} %{content_type}' localhost:8099/fonts/IBMPlexSans-Regular.woff2)"
 check "the all-clear drawing's script is served as JavaScript" "200 application/javascript; charset=utf-8" "$(curl -s -o /dev/null -w '%{http_code} %{content_type}' $A localhost:8099/hairline.js)"
+check "the shared 'errors in view' rules are served as JavaScript" "200 application/javascript; charset=utf-8" "$(curl -s -o /dev/null -w '%{http_code} %{content_type}' $A localhost:8099/view-core.js)"
 check "only the listed font files can be fetched"  "404 0" "$(code localhost:8099/fonts/nope.woff2) $(curl -s --path-as-is localhost:8099/fonts/../server.js | grep -c createServer)"
 check "status reports live"        true "$(curl -s $A localhost:8099/api/status | jq_ 'j.live')"
 check "events backfilled"          3000 "$(curl -s $A localhost:8099/api/events | jq_ 'j.total>=3000?3000:j.total')"
