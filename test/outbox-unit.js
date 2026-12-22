@@ -1,6 +1,6 @@
 // The outbox: what is kept, recorded and sent when an alert is raised. The real Slack sender with a made-up network behind it, no servers.   node test/outbox-unit.js
 const fs = require("fs"), os = require("os"), path = require("path");
-const { createOutbox } = require("../outbox"), { createSlack } = require("../slack");
+const { createOutbox } = require("../outbox"), { createSlack } = require("../slack"), { createStore } = require("../store");
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = "") => { console.log((cond ? "  PASS  " : "  FAIL  ") + name + (cond ? "" : "  " + extra)); cond ? pass++ : fail++; };
 const dirs = [], tmp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), "outbox-")); dirs.push(d); return d; };
@@ -67,6 +67,19 @@ const soon = async (cond, ms = 3000) => { const t = Date.now(); while (!cond() &
     ok("going back to the older version for a while, then forward again, loses nothing and doubles nothing", world({ dir }).box.recent().map(x => x.id).join() === later.id + "," + s.id + "," + g.id);
     const bad = tmp(); fs.writeFileSync(path.join(bad, "outbox.json"), "{ not json"); const b = world({ dir: bad });
     ok("a file that cannot be read does not stop Sightline: it starts empty and says so", b.box.recent().length === 0 && b.logs.some(l => /could not be read/.test(l)));
+  }
+
+  console.log("--- the disk refuses for a moment ---");
+  {
+    const dir = tmp(), logs = [], tmpFile = path.join(dir, "x.json." + process.pid + ".tmp"); let n = 1;
+    const s = createStore({ dir, file: "x.json", what: "Things", log: m => logs.push(m), snapshot: () => ({ n }), retryMs: 30 });
+    s.saveNow(); ok("a change is on disk", read(dir, "x.json").n === 1 && s.persistent());
+    fs.mkdirSync(tmpFile); n = 2; s.saveNow();                       // a folder where the file should go: writing fails
+    ok("when saving fails it says so, and the last good file stays as it was", !s.persistent() && read(dir, "x.json").n === 1 && logs.length === 1 && /could not save/.test(logs[0]));
+    await new Promise(r => setTimeout(r, 120)); ok("... it keeps trying, without filling the log", !s.persistent() && logs.length === 1);
+    fs.rmdirSync(tmpFile); await soon(() => s.persistent(), 1000);
+    ok("once the disk works again everything is saved, by itself, and the log says so", read(dir, "x.json").n === 2 && s.persistent() && logs.length === 2 && /saving works again/.test(logs[1]));
+    n = 3; s.saveNow(); ok("... and later changes are saved as before", read(dir, "x.json").n === 3);
   }
 
   console.log("--- nobody else keeps a copy ---");
