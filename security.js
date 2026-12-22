@@ -5,6 +5,7 @@
  *   - password spray: one IP address failing sign-ins against many different accounts
  *   - success after failures: a run of failed sign-ins for one person, immediately followed by a success from a
  *     place (ip | city | country) none of the failures came from. The strongest single sign of a stolen password.
+ *     A success Okta logged without any place is skipped: it is never flagged and does not end the run.
  *
  * Okta is never called from here. server.js fetches the failures (through the one rate-limit gate) and passes in
  * `lookupUser(user, days)`, which returns { events } for one person, newest first. Tests pass a fake.
@@ -34,7 +35,8 @@ function successAfterFailures(events) {
     const res = e.outcome && e.outcome.result;
     if (res === "SUCCESS" && streak.length) {
       const failedFrom = new Set(streak.map(placeOf)), here = placeOf(e);
-      if (here && !failedFrom.has(here)) {
+      if (!here) continue;   // Okta gave no place, so it proves nothing: not flagged, and the run stays open for the next success
+      if (!failedFrom.has(here)) {
         flags.push({ failedAttempts: streak.length, failedFrom: [...new Set(streak.map(f => f.city || f.ip).filter(Boolean))], succeededAt: e.published, succeededFrom: { ip: e.ip, city: e.city, country: e.country } });
       }
     }

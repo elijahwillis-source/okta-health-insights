@@ -24,6 +24,15 @@ const newestFirst = list => list.slice().sort((a, b) => (a.published < b.publish
   ok("events must be newest first: the same events oldest first read as success-then-failures and flag nothing",
     successAfterFailures([ev({ ago: 9, city: "Frankfurt", ip: "1.1.1.1" }), ev({ ago: 2, result: "SUCCESS", city: "Singapore", ip: "2.2.2.2" })].sort((a, b) => (a.published < b.published ? -1 : 1))).length === 0);
   ok("a success with no place at all is not flagged", successAfterFailures(newestFirst([ev({ ago: 5 }), ev({ ago: 2, result: "SUCCESS", ip: null, city: null, country: null })])).length === 0);
+  { // Okta sometimes logs a success with no address or location: it cannot say where the person was, so it must not hide what comes next
+    const moscow = { city: "Moscow", ip: "198.51.100.140", country: "Russia" }, noPlace = { type: "user.authentication.sso", result: "SUCCESS", ip: null, city: null, country: null };
+    const run = [ev({ ago: 60, ...moscow }), ev({ ago: 59, ...moscow }), ev({ ago: 58, ...moscow })];
+    const r = successAfterFailures(newestFirst([...run, ev({ ago: 55, ...noPlace }), ev({ ago: 50, result: "SUCCESS" })]));
+    ok("a success with no place does not end the run: the later success from a new place is flagged, with the whole run counted",
+      r.length === 1 && r[0].failedAttempts === 3 && JSON.stringify(r[0].failedFrom) === '["Moscow"]' && r[0].succeededFrom.city === "Austin" && r[0].succeededFrom.ip === "203.0.113.10" && r[0].succeededAt === new Date(NOW - 50 * 60000).toISOString(), JSON.stringify(r));
+    ok("a success from the same place as the failures does end the run: a later success elsewhere is not flagged",
+      successAfterFailures(newestFirst([...run, ev({ ago: 55, result: "SUCCESS", ...moscow }), ev({ ago: 50, result: "SUCCESS" })])).length === 0);
+    ok("a run, then a success with no place, then nothing more is not flagged", successAfterFailures(newestFirst([...run, ev({ ago: 55, ...noPlace })])).length === 0); }
   ok("events that are not sign-ins are skipped: a provisioning success elsewhere neither ends the streak nor counts as the success",
     successAfterFailures(newestFirst([ev({ ago: 9, city: "Frankfurt", ip: "1.1.1.1" }), ev({ ago: 4, type: "application.provision.user.push", result: "SUCCESS", city: "Singapore", ip: "9.9.9.9" }),
       ev({ ago: 2, result: "SUCCESS", city: "Frankfurt", ip: "1.1.1.1" })])).length === 0);
