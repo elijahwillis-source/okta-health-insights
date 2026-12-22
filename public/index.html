@@ -1395,7 +1395,10 @@ function errChart(errs){
       return '<path d="'+barD(i*bw+(bw-w)/2,H-h,w,h)+'" style="fill:var(--barfail)"><title>'+esc(when(start+i*step))+': '+v+' error'+(v===1?"":"s")+'</title></path>'; }).join("")+
     '<text class="eax" x="0" y="'+(H+20)+'">'+esc(when(start))+'</text><text class="eax" x="'+W+'" y="'+(H+20)+'" text-anchor="end">'+esc(when(start+(n-1)*step))+'</text></svg>';
 }
-$("#errView").addEventListener("change",ev=>{ if(ev.target.id==="eShowSup"){ S.showSup=ev.target.checked; render(); } });
+// how many known errors the rules hide here, and the switch that shows them: the same on the Errors page, one person's page and one app's page
+function knownToggle(kn,id){ return kn? '<label class="ctl"><input type="checkbox" data-showsup id="'+id+'"'+(S.showSup?" checked":"")+'> show the '+fmtN(kn)+' known error'+(kn===1?"":"s")+' that rules hide <a class="lnk" href="#/policy">(Policy)</a></label>' : ""; }
+function knownMark(e){ return supOf(e)? ' <span class="cpill known" title="Hidden by a rule: '+esc((supOf(e).name||supOf(e).match.include||"")+", "+supOf(e).why)+'">Known</span>' : ""; }
+["#errView","#uresult","#aresult"].forEach(sel=>$(sel).addEventListener("change",ev=>{ if(ev.target.matches("[data-showsup]")){ S.showSup=ev.target.checked; render(); } }));
 // for a policy rule the whole message is wanted (up to 100 characters), cut before any long id
 function rulePhrase(e){ const r=String(reasonOf(e)).split(/["\s=:][0-9a-f]{12,}/i)[0].trim(); return r.slice(0,100); }
 function renderErrorsView(C){
@@ -1407,10 +1410,10 @@ function renderErrorsView(C){
   el.innerHTML='<div class="ukpis">'+[["Errors",fmtN(errs.length),errs.length?"bad":""],["People affected",fmtN(people),people?"warn":""],["Apps affected",fmtN(apps),""],["Latest error",last?ago(S.ref-last):"—",""]].map(k=>'<div class="ukpi '+k[2]+'"><div class="l">'+k[0]+'</div><div class="v">'+k[1]+'</div></div>').join("")+'</div>'+
     (errs.length? '<div class="ids">Errors over time</div>'+errChart(errs)+
       '<div class="catbars">'+byCat.map(([k,n])=>'<div class="cb"><span>'+CATS[k]+'</span><div class="track"><div class="fill" style="width:'+Math.max(3,n/mx*100)+'%"></div></div><b>'+fmtN(n)+'</b></div>').join("")+'</div>' : '')+
-    '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:12px 0 8px"><span class="ctl">'+fmtN(errs.length)+' error'+(errs.length===1?"":"s")+(on?" matching your filters":" in the window")+'</span>'+(kn? '<label class="ctl"><input type="checkbox" id="eShowSup"'+(S.showSup?" checked":"")+'> show the '+fmtN(kn)+' known error'+(kn===1?"":"s")+' that rules hide <a class="lnk" href="#/policy">(Policy)</a></label>' : "")+'<span class="spacer"></span>'+
+    '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:12px 0 8px"><span class="ctl">'+fmtN(errs.length)+' error'+(errs.length===1?"":"s")+(on?" matching your filters":" in the window")+'</span>'+knownToggle(kn,"eShowSup")+'<span class="spacer"></span>'+
     (errs.length?'<button id="errAsk" class="ghost">Ask Iris about these</button><button id="errCsv" class="ghost">Export CSV</button>':'')+'</div>'+
     (errs.length? '<div class="scroll"><table><tr><th>Time</th><th>Type</th><th>Result</th><th>App</th><th>Person</th><th>Reason</th><th></th></tr>'+
-      errs.slice(0,shown).map((e,i)=>{ const r=idRefs(e)[0], rs=normErr(reasonOf(e)); return '<tr><td class="mono">'+esc(stamp(e.published))+'</td><td><span class="cpill">'+esc(CATS[catOf(e)])+'</span></td><td><span class="pill f">'+esc(RESW[e.outcome&&e.outcome.result]||e.outcome&&e.outcome.result||"—")+'</span>'+(supOf(e)? ' <span class="cpill known" title="Hidden by a rule: '+esc((supOf(e).name||supOf(e).match.include||"")+", "+supOf(e).why)+'">Known</span>' : "")+'</td><td>'+esc(appOf(e)||"—")+'</td><td>'+esc(r? r[0] : "—")+'</td><td title="'+esc(rs)+'">'+esc(rs.length>140? rs.slice(0,140)+"…" : rs)+'</td>'+
+      errs.slice(0,shown).map((e,i)=>{ const r=idRefs(e)[0], rs=normErr(reasonOf(e)); return '<tr><td class="mono">'+esc(stamp(e.published))+'</td><td><span class="cpill">'+esc(CATS[catOf(e)])+'</span></td><td><span class="pill f">'+esc(RESW[e.outcome&&e.outcome.result]||e.outcome&&e.outcome.result||"—")+'</span>'+knownMark(e)+'</td><td>'+esc(appOf(e)||"—")+'</td><td>'+esc(r? r[0] : "—")+'</td><td title="'+esc(rs)+'">'+esc(rs.length>140? rs.slice(0,140)+"…" : rs)+'</td>'+
         '<td class="rowact"><button class="ghost" data-eexplain="'+i+'">Explain</button>'+(supOf(e)||!(S.live&&S.policy.meta.canEdit)? "" : '<button class="ghost" data-eknown="'+i+'" title="Mark errors like this as known and expected, for everyone">Mark as known</button>')+'<button class="ghost" data-ehide="'+i+'" title="Hide errors like this one, just for you, just for now">Hide</button></td></tr>'; }).join("")+'</table></div>'+
       '<div style="display:flex;gap:8px;margin-top:8px">'+(shown<errs.length?'<button class="ghost" data-emore="1">Show '+Math.min(50,errs.length-shown)+' more ('+fmtN(errs.length-shown)+' left)</button>':"")+((S.errShown||50)>50&&errs.length>50?'<button class="ghost" data-eless="1">Show fewer</button>':"")+'</div>'
     : '<div class="empty">'+(on?"No errors match these filters in this window. Try removing a filter.":"No errors in this window.")+'</div>');
@@ -1592,9 +1595,9 @@ function loadedMatches(q){   // events already in the page that mention the text
 function mergeById(a,b){ const seen=new Set(), out=[]; for(const e of a.concat(b)){ if(e.id){ if(seen.has(e.id)) continue; seen.add(e.id); } out.push(e); } return out; }
 function queriesFor(q){ const qs=[q]; const lp=localPart(q); if(String(q).includes("@")&&lp.length>=2&&lp!==String(q).toLowerCase()) qs.push(lp); return qs; }
 
-function personEvents(p){
+function personSlice(p){
   const base=S.lpool||S.events;
-  return V.inWindow(base,{ref:S.ref,win:S.win}).filter(e=>idRefs(e).some(([a])=>localPart(a)===p.local));
+  return V.slice(base.filter(e=>idRefs(e).some(([a])=>localPart(a)===p.local)),{ref:S.ref,win:S.win,supOf,showKnown:S.showSup,filter:S.pfil});
 }
 const SIGNIN_RE=/authentication|session|sso|mfa|password|lockout|account\.lock|oauth2/i;
 function summarizePerson(mine){
@@ -1656,9 +1659,9 @@ function renderPerson(){
     refetchPerson(p,t).catch(err=>{ S.lnote="Couldn’t refresh from Okta ("+err.message+")."; S.ldays=daysForWindow(); }).finally(()=>{ S.lbusy=false; if(S.uperson===p) renderPerson(); });
     return;
   }
-  const mineAll=personEvents(p), ppred=compileFilter(S.pfil); S.pwxOpen=S.pwxOpen||new Set();
-  S.lcounts.person=countBy(mineAll.filter(isFail),catOf);
-  const mine= ppred? mineAll.filter(e=>!isFail(e)||ppred(e)) : mineAll, sm=summarizePerson(mine);        // filters narrow the ERRORS; successful events stay
+  const sl=personSlice(p), kn=sl.hidden.length, knOut=S.showSup? 0 : kn; S.pwxOpen=S.pwxOpen||new Set();
+  S.lcounts.person=countBy(sl.failsAll,catOf);
+  const mine=sl.events.filter(e=>!isFail(e)).concat(sl.fails), sm=summarizePerson(mine);        // the known-errors rule and the filters narrow the ERRORS; successful events stay
   const only=$("#ufail")? $("#ufail").checked : true;
   const rows=(only? sm.fails : mine).slice().sort((a,b)=>ts(b)-ts(a));
   const winTxt=S.win? "the last "+Math.round(S.win/864e5)+" day"+(S.win>864e5*1.5?"s":"") : (S.lsource==="okta"?"the last 90 days":"all loaded events");
@@ -1666,16 +1669,16 @@ function renderPerson(){
                               : "From the events already loaded";
   res.innerHTML='<div><b>'+esc(p.name||p.local)+'</b></div><div class="ids">Logins seen: '+esc([...p.alts].join(", "))+', '+esc(src)+', '+esc(winTxt)+' (change “Window” above)</div>'+
     (S.lnote?'<div class="empty">'+esc(S.lnote)+'</div>':"")+
-    '<div class="ukpis">'+[["Events",fmtN(sm.events),""],["Errors",fmtN(sm.fails.length),sm.fails.length?"bad":""],["Assignment / provisioning",fmtN(sm.assign),sm.assign?"warn":""],
+    '<div class="ukpis">'+[["Events",fmtN(sm.events+knOut),""],["Errors",fmtN(sm.fails.length),sm.fails.length?"bad":""],["Assignment / provisioning",fmtN(sm.assign),sm.assign?"warn":""],
       ["Sign-in & password",fmtN(sm.signin),sm.signin?"warn":""],["Apps affected",fmtN(sm.apps),""],["Last error",sm.lastFail?ago(Date.now()-sm.lastFail):"—",""]]
       .map(k=>'<div class="ukpi '+k[2]+'"><div class="l">'+k[0]+'</div><div class="v">'+k[1]+'</div></div>').join("")+'</div>'+
     (sm.why.length? '<div class="why"><b>What is going wrong</b>'+sm.why.map((w,i)=>'<div class="wrow"><div>'+fmtN(w.n)+'× '+esc(w.reason)+(w.apps.length?' <span class="ids">('+esc(w.apps.join(", "))+')</span>':"")+' <button type="button" class="ghost mini" data-pwx="'+i+'">What does this mean?</button></div><div class="xexp" id="pwx-'+i+'" hidden></div></div>').join("")+'</div>'
-                   : (ppred&&mineAll.some(isFail)? '<div class="empty">No errors match your filters. <button type="button" class="ghost" data-fa="clear" data-fs="person">Clear filters</button></div>' : '<div class="empty">No errors for this person in this window.</div>'))+googlePersonHTML(p)+
-    '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0"><label class="ctl"><input type="checkbox" id="ufail" '+(only?"checked":"")+'> errors only</label><span class="ctl">'+fmtN(rows.length)+' events</span><span class="spacer"></span>'+
+                   : (sl.failsAll.length? '<div class="empty">No errors match your filters. <button type="button" class="ghost" data-fa="clear" data-fs="person">Clear filters</button></div>' : '<div class="empty">'+(knOut? "Only known errors for this person in this window." : "No errors for this person in this window.")+'</div>'))+googlePersonHTML(p)+
+    '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0"><label class="ctl"><input type="checkbox" id="ufail" '+(only?"checked":"")+'> errors only</label><span class="ctl">'+fmtN(rows.length)+' events</span>'+knownToggle(kn,"uShowSup")+'<span class="spacer"></span>'+
     (S.lsource==="okta"?'<button id="urefresh" class="ghost">Refresh from Okta</button>':"")+
     '<button id="uask" class="ghost">Ask Iris about this person</button><button id="uexp" class="ghost">Export CSV</button></div>'+
     '<div class="scroll"><table><tr><th>Time</th><th>Result</th><th>Event</th><th>App</th><th>Source</th><th>Reason</th></tr>'+
-    (rows.slice(0,50).map(e=>'<tr><td class="mono">'+esc(stamp(e.published))+'</td><td><span class="pill '+(isFail(e)?"f":(e.outcome&&e.outcome.result==="SUCCESS"?"s":"o"))+'">'+esc(e.outcome&&e.outcome.result||"—")+'</span></td><td class="mono">'+esc(e.eventType)+'</td><td>'+esc(appOf(e)||"—")+'</td><td class="mono">'+esc(e.ip? e.ip+(e.city&&e.city!=="null"?", "+e.city:"") : "—")+'</td><td title="'+esc(e.outcome&&e.outcome.reason||"")+'">'+esc(normErr(e.outcome&&e.outcome.reason||""))+'</td></tr>').join("")||'<tr><td colspan="6" class="empty">No matching events.</td></tr>')+
+    (rows.slice(0,50).map(e=>'<tr><td class="mono">'+esc(stamp(e.published))+'</td><td><span class="pill '+(isFail(e)?"f":(e.outcome&&e.outcome.result==="SUCCESS"?"s":"o"))+'">'+esc(e.outcome&&e.outcome.result||"—")+'</span>'+(isFail(e)? knownMark(e) : "")+'</td><td class="mono">'+esc(e.eventType)+'</td><td>'+esc(appOf(e)||"—")+'</td><td class="mono">'+esc(e.ip? e.ip+(e.city&&e.city!=="null"?", "+e.city:"") : "—")+'</td><td title="'+esc(e.outcome&&e.outcome.reason||"")+'">'+esc(normErr(e.outcome&&e.outcome.reason||""))+'</td></tr>').join("")||'<tr><td colspan="6" class="empty">No matching events.</td></tr>')+
     '</table></div>'+(rows.length>50?'<div class="empty">Showing the 50 most recent.</div>':"");
   $("#ufail").onchange=renderPerson;
   $("#uask").onclick=()=>ask("Help me troubleshoot the errors for the user "+([...p.alts][0])+". What is going wrong and what should I check in Okta?");
@@ -1760,9 +1763,9 @@ async function pickApp(app){
   }
   renderApp();
 }
-function appErrorEvents(app){
+function appSlice(app){
   const base=S.aevents||S.events.filter(e=>appOf(e)===app.name);
-  return V.inWindow(base,{ref:S.ref,win:S.win}).filter(isFail);
+  return V.slice(base,{ref:S.ref,win:S.win,supOf,showKnown:S.showSup,filter:S.afil});
 }
 function dayBars(errs){
   const n=Math.min(90,daysForWindow()), D=864e5, end=Math.ceil(S.ref/D)*D, start=end-n*D, c=new Array(n).fill(0);
@@ -1781,7 +1784,7 @@ function renderApp(){
       .finally(()=>{ S.abusy=false; if(S.aapp===app) renderApp(); });
     return;
   }
-  const allErrs=appErrorEvents(app).sort((a,b)=>ts(b)-ts(a)), apred=compileFilter(S.afil), errs=apred? allErrs.filter(apred) : allErrs;
+  const sl=appSlice(app), allErrs=sl.failsAll, errs=sl.fails.slice().sort((a,b)=>ts(b)-ts(a)), kn=sl.hidden.length, filtered=filterActive(S.afil);
   S.lcounts.app=countBy(allErrs,catOf);
   const people=V.countPeople(errs);
   const why=top(countBy(errs,e=>normErr(reasonOf(e))),6).map(([reason,n])=>({reason,n,people:V.countPeople(errs.filter(e=>normErr(reasonOf(e))===reason))}));
@@ -1794,12 +1797,12 @@ function renderApp(){
     '<div class="ukpis">'+[["Errors",fmtN(errs.length),errs.length?"bad":""],["People affected",fmtN(people),people?"warn":""],["Kinds of error",fmtN(new Set(errs.map(reasonOf)).size),""],["Last error",last?ago(Date.now()-last):"—",""]]
       .map(k=>'<div class="ukpi '+k[2]+'"><div class="l">'+k[0]+'</div><div class="v">'+k[1]+'</div></div>').join("")+'</div>'+
     (errs.length? '<div class="ids">Errors per day</div>'+dayBars(errs)+'<div class="why"><b>What is going wrong</b>'+why.map(w=>'<div>'+fmtN(w.n)+'× '+esc(w.reason)+(w.people?' <span class="ids">('+fmtN(w.people)+' '+(w.people===1?"person":"people")+')</span>':"")+'</div>').join("")+'</div>'
-                 : (apred&&allErrs.length? '<div class="empty">No errors match your filters ('+fmtN(allErrs.length)+' hidden). <button type="button" class="ghost" data-fa="clear" data-fs="app">Clear filters</button></div>' : '<div class="empty">No errors for this app in this window.</div>'))+
-    '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0"><span class="ctl">'+fmtN(errs.length)+' errors'+(apred? ' (of '+fmtN(allErrs.length)+')' : '')+'</span><span class="spacer"></span>'+
+                 : (filtered&&allErrs.length? '<div class="empty">No errors match your filters ('+fmtN(allErrs.length)+' hidden). <button type="button" class="ghost" data-fa="clear" data-fs="app">Clear filters</button></div>' : '<div class="empty">'+(kn&&!S.showSup? "Only known errors for this app in this window." : "No errors for this app in this window.")+'</div>'))+
+    '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0"><span class="ctl">'+fmtN(errs.length)+' errors'+(filtered? ' (of '+fmtN(allErrs.length)+')' : '')+'</span>'+knownToggle(kn,"aShowSup")+'<span class="spacer"></span>'+
     (S.asource==="okta"?'<button id="arefresh" class="ghost">Refresh from Okta</button>':"")+
     '<button id="aask" class="ghost">Ask Iris about this app</button><button id="aexp" class="ghost">Export CSV</button></div>'+
     '<div class="scroll"><table><tr><th>Time</th><th>Result</th><th>Event</th><th>Person</th><th>Source</th><th>Reason</th></tr>'+
-    (errs.slice(0,50).map(e=>{ const r=idRefs(e)[0]; return '<tr><td class="mono">'+esc(stamp(e.published))+'</td><td><span class="pill f">'+esc(RESW[e.outcome&&e.outcome.result]||e.outcome&&e.outcome.result||"—")+'</span></td><td class="mono">'+esc(e.eventType)+'</td><td>'+esc(r? r[0] : "—")+'</td><td class="mono">'+esc(e.ip? e.ip+(e.city&&e.city!=="null"?", "+e.city:"") : "—")+'</td><td title="'+esc(e.outcome&&e.outcome.reason||"")+'">'+esc(normErr(e.outcome&&e.outcome.reason||""))+'</td></tr>'; }).join("")||'<tr><td colspan="6" class="empty">No errors.</td></tr>')+
+    (errs.slice(0,50).map(e=>{ const r=idRefs(e)[0]; return '<tr><td class="mono">'+esc(stamp(e.published))+'</td><td><span class="pill f">'+esc(RESW[e.outcome&&e.outcome.result]||e.outcome&&e.outcome.result||"—")+'</span>'+knownMark(e)+'</td><td class="mono">'+esc(e.eventType)+'</td><td>'+esc(r? r[0] : "—")+'</td><td class="mono">'+esc(e.ip? e.ip+(e.city&&e.city!=="null"?", "+e.city:"") : "—")+'</td><td title="'+esc(e.outcome&&e.outcome.reason||"")+'">'+esc(normErr(e.outcome&&e.outcome.reason||""))+'</td></tr>'; }).join("")||'<tr><td colspan="6" class="empty">No errors.</td></tr>')+
     '</table></div>'+(errs.length>50?'<div class="empty">Showing the 50 most recent.</div>':"");
   $("#aask").onclick=()=>ask("Help me troubleshoot the errors for the app “"+app.name+"”. What is going wrong and what should I check in Okta?");
   $("#aexp").onclick=()=>exportCsv(errs);

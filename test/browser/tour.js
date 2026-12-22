@@ -24,7 +24,7 @@ let pass = 0, fail = 0; const ok = (n, c, x) => { console.log((c ? "PASS  " : "F
   const ev = await page.locator("#view-errors").innerText();
   ok("... and the errors are sorted into categories, which can be used to filter", /Sign-in & password|Provisioning & assignment|Token & OAuth|Access denied|Other/.test(ev), ev.slice(0, 160));
   await go("people"); await page.waitForSelector("#userTbl tr.urow", { timeout: 30000 });
-  ok("People: people with errors are listed, and a row opens", await page.locator("#userTbl tr.urow").count() > 0 && (await page.locator("#userTbl tr.urow").first().click(), await page.waitForTimeout(500), await page.locator("#userTbl [data-askerr]").count()) > 0);
+  ok("People: people with errors are listed, and a row opens", await page.locator("#userTbl tr.urow").count() > 0 && (await page.locator("#userTbl tr.urow").first().click(), await page.waitForTimeout(500), await page.locator("#itemDrawer [data-askerr]").count()) > 0);
   const apps = await go("apps"); ok("Apps: the page shows apps and their status", /Active|Quiet|Silent|Waiting/.test(apps) && apps.length > 100);
   const g = await go("google"); ok("Google OAuth: with no Google settings it explains how to connect", /connect|GOOGLE_SA_KEY|service account/i.test(g), g.slice(0, 120));
   const dv = await go("devices"); ok("Device health: the under-construction page", /Coming at the end of the year/.test(dv));
@@ -47,6 +47,38 @@ let pass = 0, fail = 0; const ok = (n, c, x) => { console.log((c ? "PASS  " : "F
   const rows = await page.locator("#rulesList .rule").allInnerTexts();
   ok("all four kinds can be created, and each row describes itself and what it sees now", rows.length === 4 && rows.every(t => t.split("\n").length >= 3), rows.map(t => t.split("\n")[0]).join(" | "));
   ok("the Google alert says plainly that Google is not connected", /Google Workspace is not connected yet/.test(rows.join(" ")));
+
+  console.log("--- known errors are hidden, counted and one switch away on a person's and an app's page too ---");
+  {
+    // a rule that marks every error of the busiest app as known, and the person those errors hit most
+    const AC = require("../../public/alerts-core.js"), V = require("../../public/view-core.js"), evs = (await (await page.request.get(BASE + "/api/events")).json()).events.filter(AC.isFail);
+    const most = (list, f) => { const m = new Map(); for (const e of list) { const k = f(e); if (k) m.set(k, (m.get(k) || 0) + 1); } return [...m].sort((a, b) => b[1] - a[1])[0][0]; };
+    const app = most(evs, AC.appOf), who = most(evs.filter(e => AC.appOf(e) === app && AC.userOf(e)), V.personOf);
+    const ver = (await (await page.request.get(BASE + "/api/policy")).json()).meta.version, H = { "x-sightline-name": "Dana Admin" };
+    const made = await page.request.post(BASE + "/api/policy/suppressions", { headers: H, data: { baseVersion: ver, rule: { name: "Tour rule", match: { apps: [app] }, why: "Expected while this app is being moved (tour test)." } } });
+    ok("a known-error rule for one app can be made", made.status() === 201, String(made.status()));
+    await page.reload(); await page.waitForSelector("#kpis .kpi", { state: "attached", timeout: 40000 }); await page.waitForTimeout(1500);
+    const num = async (box, label) => page.evaluate(([b, l]) => { const k = [...document.querySelectorAll(b + " .ukpi")].find(x => x.querySelector(".l").textContent === l); return k ? +k.querySelector(".v").textContent.replace(/\D/g, "") : -1; }, [box, label]);
+    const known = async id => page.evaluate(i => { const x = document.getElementById(i); return x ? +(/show the ([\d,]+) known/.exec(x.parentElement.textContent) || [0, "0"])[1].replace(/,/g, "") : 0; }, id);
+    await go("apps"); await page.fill("#asearch", app); await page.press("#asearch", "Enter"); await page.waitForTimeout(1500);
+    if (!await page.locator("#aresult .ukpis").count()) await page.locator("#aresult [data-apick]").first().click();
+    await page.waitForSelector("#aresult .ukpis", { timeout: 20000 });
+    const an = await known("aShowSup");
+    ok("the app's page hides them, and says how many", an > 0 && await num("#aresult", "Errors") === 0 && /Only known errors for this app/.test(await page.locator("#aresult").textContent()), "known " + an);
+    await page.check("#aShowSup"); await page.waitForTimeout(600);
+    ok("... and its switch brings every one of them back, each marked Known", await num("#aresult", "Errors") === an && await page.isChecked("#aShowSup") && await page.locator("#aresult .cpill.known").count() === Math.min(an, 50));
+    await go("people"); await page.fill("#usearch", who); await page.press("#usearch", "Enter"); await page.waitForTimeout(1500);
+    if (!await page.locator("#uresult .ukpis").count()) await page.locator("#uresult [data-pick]").first().click();
+    await page.waitForSelector("#uresult .ukpis", { timeout: 20000 });
+    const all = await num("#uresult", "Errors"), pk = await known("uShowSup"), evAll = await num("#uresult", "Events");
+    ok("a person's page follows the same switch (still on: known errors shown)", pk > 0 && await page.isChecked("#uShowSup"), "known " + pk);
+    await page.uncheck("#uShowSup"); await page.waitForTimeout(600);
+    ok("... and switching it off hides exactly the known ones; the Events count does not move", await num("#uresult", "Errors") === all - pk && await num("#uresult", "Events") === evAll, all + " - " + pk);
+    await page.screenshot({ path: shots + "/tour-person-known.png" });
+    const pol = await (await page.request.get(BASE + "/api/policy")).json(), mine = pol.suppressions.find(r => r.name === "Tour rule");
+    await page.request.delete(BASE + "/api/policy/suppressions/" + mine.id + "?why=" + encodeURIComponent("End of the tour test.") + "&baseVersion=" + pol.meta.version, { headers: H });
+    await page.reload(); await page.waitForSelector("#kpis .kpi", { state: "attached", timeout: 40000 }); await page.waitForTimeout(1500);
+  }
 
   console.log("--- the assistant opens, and Explain asks about one error ---");
   await go("errors"); await page.waitForSelector("[data-eexplain]"); await page.locator("[data-eexplain]").first().click(); await page.waitForTimeout(1200);

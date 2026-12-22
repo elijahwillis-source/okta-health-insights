@@ -42,7 +42,7 @@ node test/security-unit.js | tail -1               # the security sweep's rules,
 node test/osctrl-unit.js | tail -1                 # device health score logic, plus the client against a mock osctrl server
 bash test/smoke-alerts.sh | tail -1                # shared alerts on the server with sign-in on, routed to Slack; about 6 minutes, run it detached
 bash test/smoke-geo.sh | tail -1                   # location alerts and Slack end to end; takes 2 to 5 minutes, so run it detached if your tool has a time limit
-# baseline on the current main: 89, 149, 68, 32, 26, 11 passed; google-load prints PASS lines (34, no FAIL); geo-unit 73; smoke-geo 73; alerts-unit 45; security-unit 28; okta-unit 39; view-unit 30; smoke-alerts 36; osctrl-unit 56; browser (run-geo-ui.sh) 108
+# baseline on the current main: 89, 149, 68, 32, 26, 11 passed; google-load prints PASS lines (34, no FAIL); geo-unit 73; smoke-geo 73; alerts-unit 45; security-unit 28; okta-unit 39; view-unit 35; smoke-alerts 36; osctrl-unit 56; browser (run-geo-ui.sh) 108
 # the suites share fixed ports (4010 and others), so run them one after another, never at the same time
 
 # syntax check, including the page's inline script
@@ -55,7 +55,7 @@ node test/fake-anthropic.js &       # fake AI on :4020; GET /_last shows the las
 OKTA_ORG_URL=http://localhost:4010 OKTA_API_TOKEN=t ANTHROPIC_API_KEY=x ANTHROPIC_BASE_URL=http://localhost:4020 PORT=8090 node server.js
 ```
 
-**Browser (UI) tests:** only one exists, for the Alerts page, the Integrations pages and the Slack setup guide: `bash test/browser/run-geo-ui.sh` (108 checks, covering Alerts, Integrations, Slack routing and the Slack guide; `bash test/browser/run-geo-ui.sh tour.js` walks every page, 22 checks; one time first: `cd test/browser && npm install && npx playwright install chromium`).
+**Browser (UI) tests:** only one exists, for the Alerts page, the Integrations pages and the Slack setup guide: `bash test/browser/run-geo-ui.sh` (108 checks, covering Alerts, Integrations, Slack routing and the Slack guide; `bash test/browser/run-geo-ui.sh tour.js` walks every page, 27 checks, of which "Device health: the under-construction page" is out of date and fails; one time first: `cd test/browser && npm install && npx playwright install chromium`).
 The older UI tests lived outside the repo and were lost: see "Rebuild the browser tests" in `docs/HANDOFF.md`. Check any other UI change by looking at it (Playwright screenshots) and keep UI changes small.
 
 ## Rules that matter
@@ -67,7 +67,7 @@ The older UI tests lived outside the repo and were lost: see "Rebuild the browse
 - **Sign-in:** everyone signs in through Okta. Roles come from Okta groups: owner > admin > user. There is **no back door**: no emergency
   password, and `DASHBOARD_PASSWORD` is ignored while sign-in is on. `REQUIRE_SSO=true` makes the app refuse everything unless sign-in is fully configured.
   Role checks live in the API routes **and** in `policy.js`; keep both. The policy history (`/api/policy/audit`) and `/api/audit` are admin+.
-- **Known errors hide, never delete.** Everything hidden stays counted and visible behind a toggle. Every policy change needs a named actor and a reason.
+- **Known errors hide, never delete.** Everything hidden stays counted and visible behind a toggle, the same one on the Errors page, one person's page and one app's page (`knownToggle`, `S.showSup`). Every policy change needs a named actor and a reason.
 - **Okta rate limits:** one gate, in `okta.js`, paces all calls (`OKTA_MAX_RPM`, default 30, minimum 6, a reserve for the head poll, `x-rate-limit` header waits, halve on 429).
   Never add an Okta call that skips the gate. Sightline must use its own read-only API token, not one shared with other tools.
   **An expensive live lookup must never auto-fire on page load.** The org-wide security sweep (`suspiciousActivitySearch` in `server.js`, the Overview page's "Security signals" card) makes many Okta calls through this same gate — password-spray grouping plus a deeper per-account lookup for the most-failed accounts (``security.js`'s `DEFAULTS.maxUsersToCheck`). The first version auto-ran it on every Overview visit and it starved the live polling loop's share of the rate budget, breaking an unrelated timing-sensitive alert test (`test/browser/geo-ui.js`) that depends on alerts being raised within a couple of poll cycles. It only runs now when a person clicks "Run a live security sweep" — keep it that way for any future expensive, multi-call lookup.
