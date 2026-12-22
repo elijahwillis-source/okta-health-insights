@@ -67,6 +67,9 @@ const geo = require("./geo").createGeo({ dir: cfg.dataDir, log, maxAgeMinutes: M
 const slack = require("./slack").createSlack({ env, log });
 const SYSTEM_ACTOR = { name: "sightline", role: "system", verified: true, via: "system" };
 const alertCore = require("./public/alerts-core.js");
+// the event helpers are shared with the page and the alert checks; never redefine them here (test/security-unit.js checks)
+const { appOf, userOf, isFail, idRefs, APP_ACTORS } = alertCore;
+const loginsOf = e => idRefs(e).map(r => r[0]);   // every login an event mentions about a person: the actor, plus User / AppUser targets
 const alertsEngine = require("./alerts").createAlerts({ dir: cfg.dataDir, log });
 const SILENT_MS = Math.max(1, +env.SILENT_AFTER_DAYS || 7) * 864e5;
 if (cfg.policyAdmins.length && !cfg.userHeader) log("NOTE: POLICY_ADMINS is set but USER_HEADER is not, so roles are NOT enforced (the sign-in name is shared and cannot prove who someone is). Set USER_HEADER only if a sign-in proxy sets it.");
@@ -421,7 +424,7 @@ async function appSearch(ids, days) {
       if (!json.length) break;
       for (const raw of json) {
         const e = slim(raw);
-        if (!e.id || seen.has(e.id) || !FAILS.has(e.outcome && e.outcome.result)) continue;
+        if (!e.id || seen.has(e.id) || !isFail(e)) continue;
         seen.add(e.id); events.push(e);
       }
       url = next;
@@ -472,10 +475,10 @@ async function assistantAppLookup(i) {
   const r = await appSearchCached(m.map(x => x[0]).slice(0, 3), days);
   const tally = (arr, f) => { const mm = new Map(); for (const x of arr) { const k = f(x); if (k != null) mm.set(k, (mm.get(k) || 0) + 1); } return [...mm].sort((a, b) => b[1] - a[1]); };
   const reasons = tally(r.events, e => (e.outcome && e.outcome.reason) || e.displayMessage || "(no reason given)").slice(0, 8).map(([reason, count]) => ({
-    reason, count, people: new Set(r.events.filter(e => ((e.outcome && e.outcome.reason) || e.displayMessage || "(no reason given)") === reason).flatMap(userRefs).map(u => u.toLowerCase().split("@")[0])).size }));
+    reason, count, people: new Set(r.events.filter(e => ((e.outcome && e.outcome.reason) || e.displayMessage || "(no reason given)") === reason).flatMap(loginsOf).map(u => u.toLowerCase().split("@")[0])).size }));
   return { app: names[0], searchedDays: days, errorsFound: r.count, truncatedByLimit: r.truncated, topReasons: reasons,
     topEventTypes: tally(r.events, e => e.eventType).slice(0, 5).map(([type, count]) => ({ type, count })),
-    latest: r.events.slice(0, 10).map(e => ({ time: e.published, result: e.outcome && e.outcome.result, eventType: e.eventType, user: userRefs(e)[0] || null, reason: (e.outcome && e.outcome.reason) || null, ip: e.ip, city: e.city, country: e.country })) };
+    latest: r.events.slice(0, 10).map(e => ({ time: e.published, result: e.outcome && e.outcome.result, eventType: e.eventType, user: loginsOf(e)[0] || null, reason: (e.outcome && e.outcome.reason) || null, ip: e.ip, city: e.city, country: e.country })) };
 }
 
 // A classic compromised-credential signature: a run of failed/denied sign-in attempts immediately followed by
@@ -490,7 +493,7 @@ function flagSuccessAfterFailures(events) {
   for (const e of chrono) {
     if (!SIGNIN_EVENT.test(e.eventType || "")) continue;
     const res = e.outcome && e.outcome.result;
-    if (FAILS.has(res)) { streak.push(e); continue; }
+    if (isFail(e)) { streak.push(e); continue; }
     if (res === "SUCCESS" && streak.length) {
       const placesFailed = new Set(streak.map(f => [f.ip, f.city, f.country].filter(Boolean).join("|")));
       const placeSucceeded = [e.ip, e.city, e.country].filter(Boolean).join("|");
@@ -515,7 +518,7 @@ async function assistantUserLookup(i) {
     .some(x => (String(x.alternateId || "").toLowerCase().includes(ql)) || (q.includes("@") && String(x.alternateId || "").toLowerCase().split("@")[0] === local) || String(x.displayName || "").toLowerCase().includes(ql)));
   const totalFound = ev.length;
   const suspiciousPatterns = flagSuccessAfterFailures(ev);   // computed before errors_only strips the SUCCESS rows out
-  if (i.errors_only) ev = ev.filter(e => FAILS.has(e.outcome && e.outcome.result));
+  if (i.errors_only) ev = ev.filter(isFail);
   return { searchedDays: days, totalAboutThisPerson: totalFound, shown: Math.min(15, ev.length), truncatedByLimit: r.truncated, suspiciousPatterns,
     events: ev.slice(0, 15).map(e => ({ time: e.published, result: e.outcome && e.outcome.result, eventType: e.eventType, app: appOf(e), reason: (e.outcome && e.outcome.reason) || null, ip: e.ip, city: e.city, country: e.country })) };
 }
@@ -549,7 +552,7 @@ function spraySignals(failureEvents, minDistinctAccounts) {
   const byIp = new Map();
   for (const e of failureEvents) {
     if (!SIGNIN_EVENT.test(e.eventType || "") || !e.ip) continue;
-    const who = userRefs(e)[0]; if (!who) continue;
+    const who = loginsOf(e)[0]; if (!who) continue;
     let s = byIp.get(e.ip); if (!s) { s = { ip: e.ip, city: e.city, country: e.country, accounts: new Set(), count: 0 }; byIp.set(e.ip, s); }
     s.accounts.add(who.toLowerCase()); s.count++;
   }
@@ -560,7 +563,7 @@ async function compromiseSignals(failureEvents, days, maxUsersToCheck) {
   const byUser = new Map();
   for (const e of failureEvents) {
     if (!SIGNIN_EVENT.test(e.eventType || "")) continue;
-    const who = userRefs(e)[0]; if (!who) continue;
+    const who = loginsOf(e)[0]; if (!who) continue;
     byUser.set(who.toLowerCase(), (byUser.get(who.toLowerCase()) || 0) + 1);
   }
   const topUsers = [...byUser.entries()].sort((a, b) => b[1] - a[1]).slice(0, maxUsersToCheck).map(x => x[0]);
@@ -731,20 +734,6 @@ const TOOLS = [{
   input_schema: { type: "object", properties: { days: { type: "number", description: "How far back to search (1-90, default 30)" } } }
 }];
 
-const FAILS = new Set(["FAILURE", "DENY", "ERROR"]);
-const APP_ACTORS = /^(PublicClientApp|OAuth2Client|OAuth2AppInstance|AppInstance)$/;
-const appOf = e => {
-  const t = (e.target || []).find(x => x.type === "AppInstance");
-  if (t) return t.displayName || t.alternateId || t.id;
-  const a = e.actor; return a && APP_ACTORS.test(a.type || "") ? (a.displayName || a.alternateId || null) : null;
-};
-const userOf = e => {
-  const tg = e.target || [];
-  const t = tg.find(x => x.type === "User") || tg.find(x => x.type === "AppUser");
-  if (t) return t.alternateId || t.displayName;
-  return e.actor && e.actor.type === "User" ? (e.actor.alternateId || e.actor.displayName) : null;
-};
-
 // Remember the last time each app was seen. Keyed by app id so renames, stray whitespace and duplicate
 // names cannot split one app in two, and kept apart from the capped event buffer so old-but-in-window
 // activity is never forgotten when MAX_EVENTS trims the oldest events.
@@ -759,14 +748,6 @@ function noteApp(e) {
   if (!cur || ms > cur.last) state.appSeen.set(key, { id: id || null, name, last: ms });
 }
 
-// every login an event mentions about a person (the actor, plus User / AppUser targets)
-function userRefs(e) {
-  const out = [], a = e.actor;
-  if (a && a.type === "User" && a.alternateId) out.push(a.alternateId);
-  for (const t of (e.target || [])) if ((t.type === "User" || t.type === "AppUser") && t.alternateId) out.push(t.alternateId);
-  return out;
-}
-
 function queryEvents(i, windowMs) {
   i = i || {}; const lc = s => String(s || "").toLowerCase();
   const min = windowMs ? Date.now() - windowMs : 0;
@@ -776,10 +757,10 @@ function queryEvents(i, windowMs) {
     if (new Date(e.published).getTime() < min) break;
     const res = e.outcome && e.outcome.result;
     if (i.app && !lc(appOf(e)).includes(lc(i.app))) continue;
-    if (i.user && !userRefs(e).some(u => lc(u).includes(lc(i.user)))) continue;
+    if (i.user && !loginsOf(e).some(u => lc(u).includes(lc(i.user)))) continue;
     if (i.eventType && !lc(e.eventType).includes(lc(i.eventType))) continue;
     if (i.reasonContains && !lc((e.outcome && e.outcome.reason) || e.displayMessage).includes(lc(i.reasonContains))) continue;
-    if (i.result === "ANY_FAILURE") { if (!FAILS.has(res)) continue; } else if (i.result && res !== i.result) continue;
+    if (i.result === "ANY_FAILURE") { if (!isFail(e)) continue; } else if (i.result && res !== i.result) continue;
     hits.push(e);
   }
   const lim = Math.min(15, Math.max(1, +i.limit || 10));
