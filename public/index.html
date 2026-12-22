@@ -684,6 +684,7 @@ button.primary:disabled{background:var(--surface2);border-color:var(--border);co
 
 <script src="alerts-core.js"></script>
 <script src="view-core.js"></script>
+<script src="drawer-core.js"></script>
 <script src="hairline.js"></script>
 <script>
 (function(){
@@ -1017,6 +1018,23 @@ function render(){
   if(S.aapp) renderApp();
 }
 
+/* ---------- shared item-detail drawer: one device, person or app at a time ---------- */
+// Device, person and app detail used to expand in place in each list, which meant collapsing one and scrolling
+// to find the next. One drawer, shared by all of them, means clicking anywhere else in the list just swaps what
+// it shows, nothing to scroll back to. How it behaves is in public/drawer-core.js; these are the only lines that
+// touch the page. Each kind registers itself next to its own list: drawer.register("user", {...}) and so on.
+const drawer=SightlineDrawer.create({
+  show(x){
+    if(x.title!=null) $("#idTitle").textContent=x.title;
+    if(x.sub!=null) $("#idSub").textContent=x.sub;
+    $("#idBody").innerHTML=x.body;
+    if(x.fresh){ $("#idBody").scrollTop=0; $("#itemDrawer").classList.add("open"); $("#itemDrawer").setAttribute("aria-hidden","false"); }
+  },
+  hide(){ $("#itemDrawer").classList.remove("open"); $("#itemDrawer").setAttribute("aria-hidden","true"); }
+});
+$("#idClose").onclick=()=>drawer.close();
+$("#itemDrawer").addEventListener("click",ev=>drawer.click(ev));
+
 /* ---------- Security signals: password-spray + compromised-account patterns, org-wide ---------- */
 // A live, up-to-90-day scan of Okta's System Log for two specific shapes: one IP failing sign-in against many
 // accounts (password spray), and an account whose failures were immediately followed by a success somewhere
@@ -1049,9 +1067,9 @@ function renderSecuritySignals(){
     '<button type="button" class="ghost" id="secRescan">Scan again</button></div>';
   if(S.sec.loading&&!d){ el.innerHTML=head+'<div class="empty">Scanning the System Log live, this can take a little while for 90 days.</div>'; return; }
   if(d&&!spray.length&&!comp.length){ el.innerHTML=head+'<div class="empty">'+esc(d.note||"Nothing found in this window.")+'</div>'; return; }
-  const sprayRows=spray.map((s,i)=>{ const open=S.idKind==="spray"&&S.idKey===String(i);
+  const sprayRows=spray.map((s,i)=>{ const open=drawer.isOpen("spray",String(i));
     return '<tr class="urow'+(open?" open":"")+'" data-secspray="'+i+'" tabindex="0" role="button" aria-expanded="'+open+'"><td><span class="uchev" aria-hidden="true"></span>'+esc(s.ip)+'</td><td>'+esc([s.city,s.country].filter(Boolean).join(", ")||"—")+'</td><td><span class="rk high">'+s.distinctAccountsTargeted+' accounts</span></td><td>'+fmtN(s.totalFailures)+' failures</td></tr>'; }).join("");
-  const compRows=comp.map((c,i)=>{ const open=S.idKind==="compromise"&&S.idKey===String(i);
+  const compRows=comp.map((c,i)=>{ const open=drawer.isOpen("compromise",String(i));
     return '<tr class="urow'+(open?" open":"")+'" data-seccomp="'+i+'" tabindex="0" role="button" aria-expanded="'+open+'"><td><span class="uchev" aria-hidden="true"></span>'+esc(c.user)+'</td><td>'+c.patterns.length+' pattern'+(c.patterns.length===1?"":"s")+'</td></tr>'; }).join("");
   el.innerHTML=head+
     (spray.length? '<div class="gsec"><b>Possible password spray ('+spray.length+')</b><div class="scroll"><table><tr><th>IP</th><th>Location</th><th>Accounts targeted</th><th>Failures</th></tr>'+sprayRows+'</table></div></div>' : "")+
@@ -1070,25 +1088,18 @@ function securityCompromiseDetailHTML(c){
       '<div class="gscope"><span>Succeeded from</span><span>'+esc([p.succeededFrom.city,p.succeededFrom.country,p.succeededFrom.ip].filter(Boolean).join(", "))+'</span></div></div>').join("")+
     '<p class="gsub">This is a pattern match, not proof of compromise, it could also be a person travelling or using a VPN. Read-only: nothing here can lock the account.</p>';
 }
-function openSecurityDrawer(kind,idx){
-  const d=S.sec.data; if(!d) return;
-  const list=kind==="spray"? d.passwordSprayIndicators : d.possibleCompromisedAccounts, item=list&&list[idx]; if(!item) return;
-  const key=String(idx);
-  if(S.idKind===kind&&S.idKey===key){ closeItemDrawer(); return; }
-  const title=kind==="spray"? item.ip : item.user, sub=kind==="spray"? "Possible password spray" : "Possible account compromise";
-  openItemDrawer(kind,key,title,sub,kind==="spray"? securitySprayDetailHTML(item) : securityCompromiseDetailHTML(item));
-  renderSecuritySignals();
-}
+const secItem=(list,i)=>S.sec.data&&(S.sec.data[list]||[])[+i];
+drawer.register("spray",{ redraw:renderSecuritySignals,
+  content(i){ const s=secItem("passwordSprayIndicators",i); return s&&{title:s.ip,sub:"Possible password spray",body:securitySprayDetailHTML(s)}; } });
+drawer.register("compromise",{ redraw:renderSecuritySignals,
+  content(i){ const c=secItem("possibleCompromisedAccounts",i); return c&&{title:c.user,sub:"Possible account compromise",body:securityCompromiseDetailHTML(c)}; },
+  click(ev){ const b=ev.target.closest("[data-secopenuser]"); if(b){ drawer.close(); openUser(b.dataset.secopenuser); } } });
 $("#secCard").addEventListener("click",ev=>{
   if(ev.target.closest("#secRescan")){ loadSecuritySignals(S.sec.days); return; }
-  const spray=ev.target.closest("[data-secspray]"); if(spray){ openSecurityDrawer("spray",+spray.dataset.secspray); return; }
-  const comp=ev.target.closest("[data-seccomp]"); if(comp){ openSecurityDrawer("compromise",+comp.dataset.seccomp); return; }
+  const spray=ev.target.closest("[data-secspray]"); if(spray){ drawer.open("spray",spray.dataset.secspray); return; }
+  const comp=ev.target.closest("[data-seccomp]"); if(comp){ drawer.open("compromise",comp.dataset.seccomp); return; }
 });
 $("#secCard").addEventListener("change",ev=>{ if(ev.target.id==="secDays"){ S.sec.days=+ev.target.value; loadSecuritySignals(S.sec.days); } });
-$("#itemDrawer").addEventListener("click",ev=>{
-  if(S.idKind!=="compromise") return;
-  const b=ev.target.closest("[data-secopenuser]"); if(b){ closeItemDrawer(); openUser(b.dataset.secopenuser); return; }
-});
 
 /* ---------- app activity panel ---------- */
 // Four expandable sections, one per state. The page opens with just the headers (and the apps that need
@@ -1171,35 +1182,6 @@ $("#appsCard").addEventListener("click",ev=>{
   const le=ev.target.closest("[data-less]"); if(le){ appsAct("less",le.dataset.less); }
 });
 
-/* ---------- shared item-detail drawer: one device, person or app at a time ---------- */
-// Device, person and app detail used to expand in place in each list, which meant collapsing one and scrolling
-// to find the next. One drawer, shared by all three, means clicking anywhere else in the list just swaps what
-// it shows — nothing to scroll back to. S.idKind/S.idKey say what is currently open ("device"/"user"/"app" + its
-// key); a section's render function checks them to refresh the open item's content and to highlight its row.
-S.idKind=null; S.idKey=null;
-function openItemDrawer(kind,key,title,sub,bodyHTML){
-  S.idKind=kind; S.idKey=key;
-  $("#idTitle").textContent=title||""; $("#idSub").innerHTML=sub||"";
-  $("#idBody").innerHTML=bodyHTML||'<div class="empty">Loading…</div>'; $("#idBody").scrollTop=0;
-  $("#itemDrawer").classList.add("open"); $("#itemDrawer").setAttribute("aria-hidden","false");
-}
-function updateItemDrawer(kind,key,title,sub,bodyHTML){
-  if(S.idKind!==kind||S.idKey!==key) return;         // the drawer has already moved on to something else
-  if(title!=null) $("#idTitle").textContent=title;
-  if(sub!=null) $("#idSub").innerHTML=sub;
-  $("#idBody").innerHTML=bodyHTML;
-}
-function closeItemDrawer(){
-  if(!S.idKind) return;
-  const wasKind=S.idKind; S.idKind=null; S.idKey=null;
-  $("#itemDrawer").classList.remove("open"); $("#itemDrawer").setAttribute("aria-hidden","true");
-  if(wasKind==="user"&&S.C) renderUsersTable(S.C);          // clears the "open" highlight left on that row
-  else if(wasKind==="app") renderGoogleView();
-  else if(wasKind==="device") renderDevicesView();
-  else if(wasKind==="spray"||wasKind==="compromise") renderSecuritySignals();
-}
-$("#idClose").onclick=closeItemDrawer;
-
 /* ---------- users with assignment / provisioning errors: expandable, each error explained ---------- */
 // Clicking a row slides open that person's errors. Each error can be explained by the assistant (what it
 // means, likely causes, how to fix, how to confirm). Explanations are fetched on demand, cached on the server
@@ -1229,46 +1211,35 @@ function renderUsersTable(C){
   // two modes: BROWSING (nothing typed: the list of people with assignment or provisioning errors) and SEARCHING
   // (something typed or looked up: only the search is shown, so two things never answer at once)
   const searching=!!((S.pq||"").trim()||S.lq); $("#usersCard").hidden=searching; $("#peopleBar").hidden=searching;
-  if(searching){ if(S.idKind==="user") closeItemDrawer(); return; }
+  if(searching){ if(drawer.isOpen("user")) drawer.close(); return; }
   const us=userSort(), dir=us.dir==="asc"? 1 : -1, ukey={user:u=>u.user.toLowerCase(),errors:u=>u.n,apps:u=>((top(u.apps,1)[0]||[""])[0]).toLowerCase(),reason:u=>normErr((top(u.reasons,1)[0]||[""])[0]).toLowerCase(),last:u=>u.last}[us.key]||(u=>u.last);
   const users=C.users.slice().sort((a,b)=>{ const x=ukey(a), y=ukey(b), c=x<y?-1:x>y?1:0; return c? c*dir : (b.last-a.last)||(b.n-a.n); });     // sorted BEFORE the cut-off, so the newest are never the ones left out
   const cap=S.ushown||15;
   if(!users.length){ el.innerHTML='<tr><td>'+emptyErrors(C,"users")+'</td></tr>'; return; }
   const th=(k,label)=>'<th class="sortable" data-usort="'+k+'" tabindex="0" role="button" aria-sort="'+(us.key===k? (us.dir==="asc"?"ascending":"descending") : "none")+'" title="Sort by '+label.toLowerCase()+'">'+label+(us.key===k? '<span class="sarrow" aria-hidden="true">'+(us.dir==="asc"?"▲":"▼")+'</span>' : "")+'</th>';
   el.innerHTML='<tr>'+th("user","User")+th("errors","Errors")+th("apps","Apps")+th("reason","Most common reason")+th("last","Last")+'</tr>'+users.slice(0,cap).map(u=>{
-    const open=S.idKind==="user"&&localPart(S.idKey)===u.key, apps=top(u.apps,3).map(x=>esc(x[0])).join(", ")||"—", r=top(u.reasons,1)[0];
-    return '<tr class="urow'+(open?" open":"")+'" data-u="'+esc(u.user)+'" tabindex="0" role="button" aria-expanded="'+open+'"><td><span class="uchev" aria-hidden="true"></span>'+esc(u.user)+'</td><td><span class="pill f">'+u.n+'</span></td><td>'+apps+'</td><td>'+esc(r?normErr(r[0]).slice(0,160)+(normErr(r[0]).length>160?"…":""):"")+'</td><td>'+ago(S.ref-u.last)+'</td></tr>'; }).join("")+(users.length>15? '<tr class="umore"><td colspan="5">Showing '+Math.min(cap,users.length)+' of '+users.length+', '+(cap<users.length? '<button type="button" class="ghost" data-umore="1">Show '+Math.min(25,users.length-cap)+' more</button> ' : "")+(cap>15? '<button type="button" class="ghost" data-uless="1">Show fewer</button>' : "")+'</td></tr>' : "");
-  if(S.idKind==="user"&&S.idKey) renderUserDrawerBody(S.idKey);        // keep the open drawer's content fresh, same data this table just used
+    const open=drawer.isOpen("user",u.key), apps=top(u.apps,3).map(x=>esc(x[0])).join(", ")||"—", r=top(u.reasons,1)[0];
+    return '<tr class="urow'+(open?" open":"")+'" data-u="'+esc(u.key)+'" tabindex="0" role="button" aria-expanded="'+open+'"><td><span class="uchev" aria-hidden="true"></span>'+esc(u.user)+'</td><td><span class="pill f">'+u.n+'</span></td><td>'+apps+'</td><td>'+esc(r?normErr(r[0]).slice(0,160)+(normErr(r[0]).length>160?"…":""):"")+'</td><td>'+ago(S.ref-u.last)+'</td></tr>'; }).join("")+(users.length>15? '<tr class="umore"><td colspan="5">Showing '+Math.min(cap,users.length)+' of '+users.length+', '+(cap<users.length? '<button type="button" class="ghost" data-umore="1">Show '+Math.min(25,users.length-cap)+' more</button> ' : "")+(cap>15? '<button type="button" class="ghost" data-uless="1">Show fewer</button>' : "")+'</td></tr>' : "");
+  drawer.refresh("user");        // keep the open drawer's content fresh, same data this table just used
 }
 // Builds the drawer body for one person's errors, and (re)populates S.xerr (key = error index, since only one
 // person's errors are ever in the drawer at a time) so the explain/full-text/known-error/ask-Iris buttons can find them.
-function userDrawerBody(user,C){
-  const u=C.users.find(x=>x.key===localPart(user)); if(!u) return null;
-  const errs=userErrors(u,C); S.xerr=new Map();
-  const blocks=errs.map((x,ei)=>{ const key=String(ei); S.xerr.set(key,{...x,u:user}); const ek=errKey(x), shown=S.xshown.has(ek), long=x.norm.length>200;
+function userDrawerBody(u,C){
+  const user=u.user, errs=userErrors(u,C); S.xerr=new Map();
+  const blocks=errs.map((x,ei)=>{ const key=String(ei); S.xerr.set(key,{...x,u:user,who:u.key}); const ek=errKey(x), shown=S.xshown.has(ek), long=x.norm.length>200;
     return '<div class="xerr"><div class="rs"><b>'+fmtN(x.count)+'×</b> <span id="xr-'+key+'">'+esc(long? x.norm.slice(0,200)+"…" : x.norm)+'</span>'+(long?' <span class="lnk" data-full="'+key+'">Show full error</span>':"")+
       '<div class="gsub">'+esc(x.apps.join(", ")||"—")+(x.types.length?', <span class="mono">'+esc(x.types.join(", "))+'</span>':"")+'</div></div>'+
       '<div class="xbtn"><button class="ghost" data-explain="'+key+'">'+(shown?"Hide explanation":"What does this mean?")+'</button><button class="ghost" data-askerr="'+key+'">Ask Iris</button>'+(S.live&&S.policy.meta.canEdit? '<button class="ghost" data-knownerr="'+key+'" title="Mark errors like this as known and expected, for everyone">Mark as known</button>' : "")+'</div>'+
       '<div class="xexp" id="xe-'+key+'"'+(shown?"":" hidden")+'>'+explHTML(S.explain.get(ek))+'</div></div>'; }).join("");
   return {errs,html:'<div class="xhead"><button class="ghost" data-lookup="'+esc(user)+'">Open in User lookup</button></div>'+(blocks||'<div class="empty">No current assignment or provisioning errors for this person.</div>')};
 }
-function renderUserDrawerBody(user){
-  if(S.idKind!=="user"||S.idKey!==user) return null;
-  const built=userDrawerBody(user,S.C);
-  if(!built){ updateItemDrawer("user",user,null,null,'<div class="empty">This person no longer has any errors in the loaded window.</div>'); return null; }
-  updateItemDrawer("user",user,user,fmtN(built.errs.length)+' kind'+(built.errs.length===1?"":"s")+' of error',built.html);
-  return built.errs;
-}
-function openUserDrawer(user){
-  if(S.idKind==="user"&&S.idKey===user){ closeItemDrawer(); return; }
-  openItemDrawer("user",user,user,"",'<div class="empty">Loading…</div>');
-  renderUsersTable(S.C);                                      // highlights this row and fills the drawer (see renderUsersTable's last line)
-  const x=S.xerr&&S.xerr.get("0");                            // first time open: explain the most common error straight away
-  if(x){ const ek=errKey(x); if(!S.xshown.has(ek)){ S.xshown.add(ek); const el=$("#idBody").querySelector("#xe-0"), btn=$("#idBody").querySelector('[data-explain="0"]'); if(el) el.hidden=false; if(btn) btn.textContent="Hide explanation"; loadExplanation("0"); } }
+function explainFirst(){                                      // the first look at someone: explain the most common error straight away
+  const x=S.xerr&&S.xerr.get("0"); if(!x) return; const ek=errKey(x); if(S.xshown.has(ek)) return;
+  S.xshown.add(ek); const el=$("#idBody").querySelector("#xe-0"), btn=$("#idBody").querySelector('[data-explain="0"]'); if(el) el.hidden=false; if(btn) btn.textContent="Hide explanation"; loadExplanation("0");
 }
 async function loadExplanation(key){
-  const x=S.xerr&&S.xerr.get(key); if(!x) return; const ek=errKey(x), owner=x.u;
-  const paint=()=>{ if(S.idKind!=="user"||S.idKey!==owner) return; const el=$("#idBody").querySelector("#xe-"+key); if(el) el.innerHTML=explHTML(S.explain.get(ek)); };    // guarded: the drawer may have moved on to someone else by the time this resolves
+  const x=S.xerr&&S.xerr.get(key); if(!x) return; const ek=errKey(x), owner=x.who;
+  const paint=()=>{ if(!drawer.isOpen("user",owner)) return; const el=$("#idBody").querySelector("#xe-"+key); if(el) el.innerHTML=explHTML(S.explain.get(ek)); };    // guarded: the drawer may have moved on to someone else by the time this resolves
   const st=S.explain.get(ek); if(st&&(st.state==="done"||st.state==="loading")){ paint(); return; }
   if(!S.assistant){ S.explain.set(ek,{state:"error",text:"The explanation needs the assistant, which is only available when the dashboard is connected to its backend with an Anthropic API key."}); paint(); return; }
   S.explain.set(ek,{state:"loading"}); paint();
@@ -1291,20 +1262,21 @@ $("#userTbl").addEventListener("click",ev=>{
   const sh=ev.target.closest("th[data-usort]"); if(sh){ setUserSort(sh.dataset.usort); return; }
   if(ev.target.closest("[data-umore]")){ S.ushown=(S.ushown||15)+25; renderUsersTable(S.C); return; }
   if(ev.target.closest("[data-uless]")){ S.ushown=15; renderUsersTable(S.C); return; }
-  const row=ev.target.closest("tr.urow"); if(row) openUserDrawer(row.dataset.u);
+  const row=ev.target.closest("tr.urow"); if(row) drawer.open("user",row.dataset.u);
 });
 $("#userTbl").addEventListener("keydown",ev=>{ if((ev.key==="Enter"||ev.key===" ")&&ev.target.matches&&ev.target.matches("th[data-usort]")){ ev.preventDefault(); setUserSort(ev.target.dataset.usort); return; }
-  if((ev.key==="Enter"||ev.key===" ")&&ev.target.matches&&ev.target.matches("tr.urow")){ ev.preventDefault(); openUserDrawer(ev.target.dataset.u); } });
-$("#itemDrawer").addEventListener("click",ev=>{
-  if(S.idKind!=="user") return;
+  if((ev.key==="Enter"||ev.key===" ")&&ev.target.matches&&ev.target.matches("tr.urow")){ ev.preventDefault(); drawer.open("user",ev.target.dataset.u); } });
+function userDrawerClick(ev){
   const ex=ev.target.closest("[data-explain]"); if(ex){ explainToggle(ex.dataset.explain); return; }
   const fu=ev.target.closest("[data-full]"); if(fu){ const x=S.xerr.get(fu.dataset.full), sp=$("#idBody").querySelector("#xr-"+fu.dataset.full); if(x&&sp){ sp.textContent=x.norm; fu.remove(); } return; }
   const kn=ev.target.closest("[data-knownerr]"); if(kn){ const x=S.xerr.get(kn.dataset.knownerr); if(x) openSuppressEditor({match:{include:phraseFromNorm(x.norm),apps:x.apps.slice(0,1),eventType:(x.types||[])[0]||""}}); return; }
   const ak=ev.target.closest("[data-askerr]"); if(ak){ const x=S.xerr.get(ak.dataset.askerr); if(x){ const ev=S.events.filter(e=>isFail(e)&&V.personOf(e)===localPart(x.u)&&normErr(reasonOf(e))===x.norm).sort((a,b)=>ts(b)-ts(a))[0];
     if(ev){ const b=eventBrief(ev); ask(b.text,{focus:true,show:b.show}); }
     else ask("Explain this ONE Okta error for this ONE person.\nPerson: "+x.u+"\nReason: “"+x.norm+"”"+(x.apps.length? "\nApp: "+x.apps.join(", ") : "")+(x.types.length? "\nEvent type: "+x.types.join(", ") : "")+"\nThey have had it "+x.count+" time"+(x.count===1?"":"s")+". Stay on this person and this error.",{focus:true,show:"Explain this error for "+x.u}); } return; }
-  const lk=ev.target.closest("[data-lookup]"); if(lk){ closeItemDrawer(); openUser(lk.dataset.lookup); return; }
-});
+  const lk=ev.target.closest("[data-lookup]"); if(lk){ drawer.close(); openUser(lk.dataset.lookup); return; }
+}
+drawer.register("user",{ redraw(){ if(S.C) renderUsersTable(S.C); }, opened:explainFirst, click:userDrawerClick, gone:"This person no longer has any errors in the loaded window.",
+  content(key){ const u=S.C.users.find(x=>x.key===key), b=u&&userDrawerBody(u,S.C); return b&&{title:u.user,sub:fmtN(b.errs.length)+" kind"+(b.errs.length===1?"":"s")+" of error",body:b.html}; } });
 
 /* ---------- error filters ---------- */
 S.fil=Object.assign(emptyFilter(),LS.get("okta.filters.v1",{}));      // the dashboard (Overview and People)
@@ -1841,7 +1813,7 @@ const prefs=Object.assign({theme:"auto",collapsed:false,desktopNotif:false},LS.g
 const savePrefs=()=>LS.set("okta.prefs.v1",prefs);
 function currentView(){ try{ const h=String(location.hash||"").replace(/^#\/?/,"").split(/[?\/]/)[0]; return VIEWS[h]? h : "overview"; }catch(_){ return S.view||"overview"; } }
 function showView(v){
-  if(!VIEWS[v]) v="overview"; if(S.view!==v) closeItemDrawer(); const was=S.view; S.view=v;
+  if(!VIEWS[v]) v="overview"; if(S.view!==v) drawer.close(); const was=S.view; S.view=v;
   document.querySelectorAll(".view").forEach(el=>{ el.hidden= el.dataset.view!==v; });
   if(was&&was!==v&&!rmo()){ const cur=document.querySelector('.view[data-view="'+v+'"]'); if(cur){ cur.classList.remove("enter"); void cur.offsetWidth; cur.classList.add("enter"); } }   // the new page settles in
   document.querySelectorAll(".navi[data-view]").forEach(a=>{ const on=a.dataset.view===v; a.classList.toggle("active",on); if(on) a.setAttribute("aria-current","page"); else a.removeAttribute("aria-current"); });
@@ -1897,7 +1869,7 @@ $("#themeSel").onchange=e=>{ prefs.theme=e.target.value; savePrefs(); applyPrefs
 document.addEventListener("keydown",e=>{
   const tag=(e.target&&e.target.tagName)||"";
   if(e.key==="/"&&!/INPUT|TEXTAREA|SELECT/.test(tag)){ e.preventDefault(); $("#hsearch").focus(); }
-  if(e.key==="Escape"){ if(S.idKind) closeItemDrawer(); else openAssistant(false); }
+  if(e.key==="Escape"){ if(drawer.isOpen()) drawer.close(); else openAssistant(false); }
 });
 function renderAsof(asof){
   const el=$("#asof"), st=S.stat||{}; if(!el) return;
@@ -2684,7 +2656,7 @@ function renderGoogleView(auto){
   const st=G.status||{}, {apps,shown}=googleShown(), f=S.gf, so=gSortState(), on=gFiltering(f), more=S.gmore||!!(f.min||f.active||f.isNew||(f.person||"").trim());
   stEl.innerHTML= G.demo? '<span class="cpill">Sample data</span>' : '<span title="Google reports these events a couple of hours after they happen, so the newest can never be newer than that">'+(st.newest? 'Newest event '+esc(ago(Math.max(0,S.ref-st.newest))) : st.catchingUp? 'Reading the newest events from Google…' : 'No events yet')+'</span>, '+
     (st.catchingUp? '<b>older history still loading'+(st.loadedBack? ' (back to '+esc(new Date(st.loadedBack).toLocaleDateString())+')' : '')+'</b>, ' : '')+'grants and revokes for the last '+(st.lookbackDays||30)+' days'+(st.activityDays===undefined||st.activityDays>=(st.lookbackDays||30)? "" : st.activityDays===0? ", API usage not read" : ", API usage for the last "+st.activityDays+" day"+(st.activityDays===1?"":"s"))+', read as '+esc(st.admin||"")+', read-only';
-  if(S.gfocus){ const ix=shown.findIndex(a=>a.key===S.gfocus); if(ix>=cap){ cap=Math.ceil((ix+1)/25)*25; S.gcap=cap; } const a=apps.find(x=>x.key===S.gfocus); if(a){ S.idKind="app"; S.idKey=a.key; } }
+  if(S.gfocus){ const ix=shown.findIndex(a=>a.key===S.gfocus); if(ix>=cap){ cap=Math.ceil((ix+1)/25)*25; S.gcap=cap; } if(apps.some(x=>x.key===S.gfocus)) drawer.show("app",S.gfocus,{drawn:true}); }
   const recent=G.events.slice().reverse().filter(e=>S.gonlyhi? e.scopes.some(x=>scopeInfo(x).risk==="high") : true).slice(0,40);
   const chip=(attr,val,label,cur,n)=>'<button type="button" class="chipbtn'+(cur?" on":"")+'" '+attr+'="'+val+'" aria-pressed="'+cur+'">'+label+(n!==undefined?' <i>'+fmtN(n)+'</i>':"")+'</button>';
   const hasN=apps.filter(a=>a.people.length).length, opt=(v,l,cur)=>'<option value="'+v+'"'+(+cur===v?" selected":"")+'>'+l+'</option>';
@@ -2707,10 +2679,10 @@ function renderGoogleView(auto){
     '<div class="card"><h2>Recent activity</h2><div class="fb-row" style="margin-bottom:8px"><label class="ctl"><input type="checkbox" id="ghi"'+(S.gonlyhi?" checked":"")+'> only events with high-risk access</label></div>'+
     (recent.length? '<div class="scroll"><table><tr><th>Time</th><th>Person</th><th>What happened</th><th>App</th><th>Access</th></tr>'+recent.map(e=>'<tr><td class="mono">'+esc(stamp(e.time))+'</td><td><span class="lnk" data-k="user" data-v="'+esc(e.actor)+'">'+esc(e.actor)+'</span></td><td><span class="pill '+(GACT[e.type]||["","o"])[1]+'">'+esc((GACT[e.type]||[e.type])[0])+'</span>'+(e.count>1?' <span class="gsub" title="This many identical events were summarised into this one line">×'+fmtN(e.count)+'</span>':"")+(e.rejection?' <span class="gsub">'+esc(e.rejection)+'</span>':"")+'</td><td>'+esc(e.app||"—")+'</td><td>'+e.scopes.slice(0,4).map(scopeChip).join("")+(e.scopes.length>4?'<span class="gsub">+'+(e.scopes.length-4)+'</span>':"")+'</td></tr>').join("")+'</table></div>' : '<div class="empty">Nothing to show.</div>')+'</div>';
   if(S.gfocus){ const key=S.gfocus, row=[...document.querySelectorAll("#gTbl tr.urow")].find(r=>r.dataset.gk===key); if(row) setTimeout(()=>{ try{ row.scrollIntoView({behavior:"smooth",block:"center"}); }catch(_){} },60);
-    const a=apps.find(x=>x.key===key); if(a) openItemDrawer("app",key,a.name,"",googleDetailBody(a)); S.gfocus=""; }
+    S.gfocus=""; }
   if(keep){ const i=$("#"+keep.id); if(i){ try{ i.focus({preventScroll:true}); i.setSelectionRange(keep.pos,keep.pos); }catch(_){} } }     // put the cursor back WITHOUT scrolling to it
   if(!hadFocus&&Math.abs(window.scrollY-y0)>2){ try{ window.scrollTo(0,y0); }catch(_){} }                                                              // and never lose your place
-  if(S.idKind==="app"&&S.idKey) renderGoogleDrawerBody(S.idKey);      // keep the open drawer's content fresh
+  drawer.refresh("app");      // keep the open drawer's content fresh
 }
 function googleDetailBody(a){
   const sc=[...a.scopes].sort((x,y)=>RISK_RANK[scopeInfo(y).risk]-RISK_RANK[scopeInfo(x).risk]);
@@ -2720,20 +2692,8 @@ function googleDetailBody(a){
     '<div class="gsec"><b>Recent activity</b><div class="scroll"><table><tr><th>Time</th><th>Person</th><th>What happened</th></tr>'+a.events.slice(-8).reverse().map(e=>'<tr><td class="mono">'+esc(stamp(e.time))+'</td><td>'+esc(e.actor)+'</td><td>'+esc((GACT[e.type]||[e.type])[0])+(e.count>1?' ×'+fmtN(e.count):"")+(e.rejection?' ('+esc(e.rejection)+')':"")+'</td></tr>').join("")+'</table></div></div>'+
     reviewSection(a)+'<p class="gsub">To allow, limit or block this app, use the Google Admin console (Security &gt; API controls). This dashboard is read-only.</p>';
 }
-function renderGoogleDrawerBody(key){
-  if(S.idKind!=="app"||S.idKey!==key) return;      // the drawer has already moved on to something else
-  const a=googleApps().find(x=>x.key===key);
-  if(!a){ updateItemDrawer("app",key,null,null,'<div class="empty">This app is no longer in the loaded data.</div>'); return; }
-  updateItemDrawer("app",key,a.name,"",googleDetailBody(a));
-}
-function openGoogleDrawer(key){
-  if(S.idKind==="app"&&S.idKey===key){ closeItemDrawer(); return; }
-  const a=googleApps().find(x=>x.key===key); if(!a) return;
-  openItemDrawer("app",key,a.name,"",googleDetailBody(a));
-  renderGoogleView();      // highlights this row
-}
 function googleRow(a){
-  const open=S.idKind==="app"&&S.idKey===a.key, sc=[...a.scopes].sort((x,y)=>RISK_RANK[scopeInfo(y).risk]-RISK_RANK[scopeInfo(x).risk]);
+  const open=drawer.isOpen("app",a.key), sc=[...a.scopes].sort((x,y)=>RISK_RANK[scopeInfo(y).risk]-RISK_RANK[scopeInfo(x).risk]);
   return '<tr class="urow'+(open?" open":"")+'" data-gk="'+esc(a.key)+'" tabindex="0" role="button" aria-expanded="'+open+'"><td><span class="uchev" aria-hidden="true"></span>'+esc(a.name)+(gIsNew(a)?'<span class="gnew">NEW</span>':"")+approvalBadge(a)+'</td><td><span class="rk '+a.riskName+'">'+esc(RISK_TEXT[a.riskName])+'</span></td><td>'+sc.slice(0,3).map(scopeChip).join("")+(sc.length>3?'<span class="gsub">+'+(sc.length-3)+' more</span>':"")+'</td><td>'+fmtN(a.people.length)+(!a.people.length&&a.calls? '<span class="tiny" title="The app made API calls on someone\'s behalf, but their consent is older than the part of the log that was read">in use</span>' : "")+'</td><td>'+esc(ago(S.ref-a.first))+'</td><td>'+esc(ago(S.ref-a.last))+'</td></tr>';
 }
 $("#googleView").addEventListener("click",ev=>{
@@ -2749,15 +2709,16 @@ $("#googleView").addEventListener("click",ev=>{
   if(ev.target.closest("[data-gall]")){ S.gcap=1e9; renderGoogleView(); return; }
   if(ev.target.closest("[data-gless]")){ S.gcap=25; renderGoogleView(); return; }
   if(ev.target.closest("[data-k]")) return;
-  const row=ev.target.closest("#gTbl tr.urow"); if(row) openGoogleDrawer(row.dataset.gk);
+  const row=ev.target.closest("#gTbl tr.urow"); if(row) drawer.open("app",row.dataset.gk);
 });
-$("#itemDrawer").addEventListener("click",ev=>{
-  if(S.idKind!=="app") return;
+function googleDrawerClick(ev){
   const gap=ev.target.closest("[data-gapprove]"); if(gap){ const a=googleApps().find(x=>x.key===gap.dataset.gapprove); if(a) openApprovalEditor(a,"approved"); return; }
   const gfl=ev.target.closest("[data-gflagapp]"); if(gfl){ const a=googleApps().find(x=>x.key===gfl.dataset.gflagapp); if(a) openApprovalEditor(a,"flagged"); return; }
   const gun=ev.target.closest("[data-gunreview]"); if(gun){ const a=googleApps().find(x=>x.key===gun.dataset.gunreview); if(a) openConfirm("Remove this decision?","“"+a.name+"” goes back to “not reviewed”. The decision stays in the audit log.","Remove decision",()=>policyCall("DELETE","/approvals/"+encodeURIComponent(a.key)+"?v="+polV()+"&why="+encodeURIComponent("Removed the review decision for \u201c"+a.name+"\u201d"))); return; }
   const ga=ev.target.closest("[data-gask]"); if(ga){ const a=googleApps().find(x=>x.key===ga.dataset.gask); if(a) ask("Is the Google app “"+a.name+"” (client ID "+a.clientId+") safe for our people to use? It was granted: "+[...a.scopes].map(shortScope).join(", ")+", by "+a.people.length+" people. What does that access allow, what are the risks, and what should I check in the Google Admin console before deciding to allow or block it?"); return; }
-});
+}
+drawer.register("app",{ redraw(){ renderGoogleView(); }, click:googleDrawerClick, gone:"This app is no longer in the loaded data.",
+  content(key){ const a=googleApps().find(x=>x.key===key); return a&&{title:a.name,sub:"",body:googleDetailBody(a)}; } });
 $("#googleView").addEventListener("input",ev=>{ const id=ev.target.id; if(id==="gq"||id==="gPerson"){ if(id==="gq") S.gf.q=ev.target.value; else S.gf.person=ev.target.value; S.gcap=25; clearTimeout(S.gqT); S.gqT=setTimeout(()=>renderGoogleView(),200); } });
 $("#googleView").addEventListener("change",ev=>{
   const id=ev.target.id;
@@ -2805,7 +2766,7 @@ const D_BAND_RK={healthy:"low",monitor:"medium",action:"high"}, D_BAND_TEXT={hea
 function setDeviceConfigured(on){
   on=!!on; if(S.d.configured===on) return;
   S.d.configured=on; S.d.list=null; S.d.detail={}; S.d.error=null;
-  if(S.idKind==="device") closeItemDrawer();
+  if(drawer.isOpen("device")) drawer.close();
   if(S.view==="devices") renderDevicesView();
 }
 async function loadDevices(){
@@ -2818,27 +2779,20 @@ async function loadDevices(){
   }catch(err){ S.d.error=err.message; }
   S.d.loading=false; S.d.loadedAt=Date.now(); renderDevicesView();
 }
-function renderDeviceDrawerBody(key){
-  if(S.idKind!=="device"||S.idKey!==key) return;      // the drawer has already moved on to something else
+function deviceDrawerBody(key){
   const det=S.d.detail[key];
-  const body= !det||det.loading? '<div class="empty">Loading…</div>' : det.error? '<div class="gwarn"><b>Could not load this device:</b> '+esc(det.error)+'</div>' : deviceDetailHTML(det.data);
-  updateItemDrawer("device",key,null,null,body);
+  return !det||det.loading? '<div class="empty">Loading…</div>' : det.error? '<div class="gwarn"><b>Could not load this device:</b> '+esc(det.error)+'</div>' : deviceDetailHTML(det.data);
 }
 async function loadDeviceDetail(key){
-  S.d.detail[key]={loading:true}; renderDeviceDrawerBody(key);
+  S.d.detail[key]={loading:true}; drawer.refresh("device",key);
   try{
     const r=await fetch("api/osctrl/devices/"+encodeURIComponent(key)), j=await r.json().catch(()=>({}));
     S.d.detail[key]= r.ok? {data:j} : {error:j.error||("HTTP "+r.status)};
   }catch(err){ S.d.detail[key]={error:err.message}; }
-  renderDeviceDrawerBody(key);
+  drawer.refresh("device",key);
 }
-function openDeviceDrawer(key){
-  if(S.idKind==="device"&&S.idKey===key){ closeItemDrawer(); return; }
-  const d=(S.d.list||[]).find(x=>(x.hostname||x.serial||x.uuid)===key);
-  openItemDrawer("device",key,(d&&d.hostname)||key,"Device health","");
-  renderDevicesView();                       // highlights this row in the list
-  const det=S.d.detail[key]; if(det) renderDeviceDrawerBody(key); else loadDeviceDetail(key);
-}
+drawer.register("device",{ redraw(){ renderDevicesView(); }, opened(key){ if(!S.d.detail[key]) loadDeviceDetail(key); },
+  content(key){ const d=(S.d.list||[]).find(x=>(x.hostname||x.serial||x.uuid)===key); return {title:(d&&d.hostname)||key,sub:"Device health",body:deviceDrawerBody(key)}; } });
 function deviceSetupHTML(){
   return '<div class="card"><h2>Device health</h2><p class="hint">Connect osctrl to see OS, battery, disk, uptime and installed apps for every enrolled Mac, with a 0-100 health score, and give Iris six live troubleshooting checks. Set <code>OSCTRL_API_URL</code>, <code>OSCTRL_API_USER</code> and <code>OSCTRL_API_PASSWORD</code> and redeploy. This dashboard only ever reads: the account it signs in as cannot write, carve or remediate anything.</p></div>';
 }
@@ -2851,7 +2805,7 @@ function renderDevicesView(auto){
   stEl.innerHTML= S.d.loading&&!S.d.list? "" : '<span>'+(S.d.list?fmtN(S.d.list.length):0)+' enrolled device'+(S.d.list&&S.d.list.length===1?"":"s")+', read-only</span>'+(S.d.loadedAt?', updated '+esc(new Date(S.d.loadedAt).toLocaleTimeString()):"")+' <button type="button" class="ghost" id="dRefresh">Refresh</button>';
   const list=S.d.list||[], q=esc(S.d.q||"");
   const rows=list.map(d=>{
-    const key=d.hostname||d.serial||d.uuid, open=S.idKind==="device"&&S.idKey===key, band=d.healthBand||"monitor";
+    const key=d.hostname||d.serial||d.uuid, open=drawer.isOpen("device",key), band=d.healthBand||"monitor";
     return '<tr class="urow'+(open?" open":"")+'" data-dk="'+esc(key)+'" tabindex="0" role="button" aria-expanded="'+open+'"><td><span class="uchev" aria-hidden="true"></span>'+esc(d.hostname||"(no hostname)")+'</td><td class="mono">'+esc(d.serial||"—")+'</td><td>'+esc(d.platformVersion||"—")+'</td><td>'+(d.lastSeen?esc(ago(S.ref-Date.parse(d.lastSeen))):"—")+'</td><td><span class="rk '+D_BAND_RK[band]+'">'+(d.healthScore==null?"—":d.healthScore)+', '+D_BAND_TEXT[band]+'</span></td></tr>'; }).join("");
   el.innerHTML = (S.d.error? '<div class="gwarn"><b>Device health problem:</b> '+esc(S.d.error)+'</div>':"")+
     '<div class="card"><h2>Devices</h2><p class="hint">Click a device for the full picture: OS, agent, battery, storage, uptime and installed apps.</p>'+
@@ -2876,11 +2830,11 @@ function deviceDetailHTML(d){
     '<div class="gsec"><b>Health score: '+h.score+', '+D_BAND_TEXT[h.band]+'</b>'+Object.entries(h.parts).map(([k,p])=>'<div class="gscope"><span class="rk '+(p.points>=p.weight*0.85?"low":p.points>=p.weight*0.5?"medium":"high")+'">'+p.points+'/'+p.weight+'</span><span>'+esc(k.replace(/([A-Z])/g," $1").toLowerCase())+(p.partial?' <span class="gsub">(no scheduled query configured yet; not held against it)</span>':"")+'</span></div>').join("")+'</div>'+
     '<p class="gsub">Read-only: this dashboard and the account it signs in as cannot change, carve or remediate anything on this device.</p>';
 }
-$("#dStatus").addEventListener("click",ev=>{ if(ev.target.closest("#dRefresh")){ S.d.detail={}; loadDevices(); if(S.idKind==="device"&&S.idKey) loadDeviceDetail(S.idKey); } });
+$("#dStatus").addEventListener("click",ev=>{ if(ev.target.closest("#dRefresh")){ S.d.detail={}; loadDevices(); drawer.reload("device"); } });
 $("#devicesView").addEventListener("click",ev=>{
-  const row=ev.target.closest("tr.urow[data-dk]"); if(row) openDeviceDrawer(row.dataset.dk);
+  const row=ev.target.closest("tr.urow[data-dk]"); if(row) drawer.open("device",row.dataset.dk);
 });
-$("#devicesView").addEventListener("input",ev=>{ if(ev.target.id==="dsearch"){ S.d.q=ev.target.value; clearTimeout(S.d.qT); S.d.qT=setTimeout(()=>{ S.d.list=null; S.d.detail={}; renderDevicesView(); if(S.idKind==="device"&&S.idKey) loadDeviceDetail(S.idKey); },250); } });
+$("#devicesView").addEventListener("input",ev=>{ if(ev.target.id==="dsearch"){ S.d.q=ev.target.value; clearTimeout(S.d.qT); S.d.qT=setTimeout(()=>{ S.d.list=null; S.d.detail={}; renderDevicesView(); drawer.reload("device"); },250); } });
 $("#devicesView").addEventListener("keydown",ev=>{ if((ev.key==="Enter"||ev.key===" ")&&ev.target.matches&&ev.target.matches("tr.urow[data-dk]")){ ev.preventDefault(); ev.target.click(); } });
 
 /* ---------- who is signed in, and what they may do ---------- */

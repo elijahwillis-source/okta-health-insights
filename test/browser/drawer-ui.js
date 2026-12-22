@@ -1,0 +1,81 @@
+// Browser test for the slide-out panel (one person, Google app, device or security finding at a time).   node test/browser/drawer-ui.js [folder for screenshots]
+//   one time:  cd test/browser && npm install && npx playwright install chromium
+// It needs no servers: page-alone.js gives the page made-up answers.
+const { open, fail, grant, device } = require("./page-alone.js"), fs = require("fs"), path = require("path");
+const SHOTS = process.argv[2]; if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
+let pass = 0, failed = 0; const ok = (n, c, x) => { console.log((c ? "PASS  " : "FAIL  ") + n + (!c && x !== undefined ? "  (" + JSON.stringify(x) + ")" : "")); c ? pass++ : failed++; };
+const LONG = "The connector could not update this account because " + "the directory refused the change and gave no details ".repeat(5).trim();
+const DRIVE = "https://www.googleapis.com/auth/drive";
+const world = () => ({
+  events: [fail(5, "sam@example.com", "Box", "Insufficient licenses available"), fail(6, "sam@example.com", "Box", "Insufficient licenses available"), fail(9, "sam@example.com", "Zoom", LONG), fail(20, "jo@example.com", "Box", "Account is locked"), fail(40, "ali@example.com", "Figma", "Token expired")],
+  google: [grant(50, "sam@example.com", "Calendly", ["openid"]), grant(60, "jo@example.com", "PDF Tool", [DRIVE]), grant(70, "ali@example.com", "PDF Tool", [DRIVE])],
+  devices: [device("sam-mbp", "SER-1"), device("jo-mbp", "SER-2")],
+  spray: [{ ip: "203.0.113.5", city: "Oslo", country: "Norway", distinctAccountsTargeted: 12, totalFailures: 40, sampleAccounts: ["sam@example.com"] }, { ip: "198.51.100.7", city: "Lima", country: "Peru", distinctAccountsTargeted: 9, totalFailures: 21, sampleAccounts: ["jo@example.com"] }],
+  compromised: [{ user: "jo@example.com", patterns: [{ failedAttempts: 6, failedFrom: ["Lima"], succeededAt: "2026-12-22T09:00:00.000Z", succeededFrom: { city: "Oslo", country: "Norway", ip: "203.0.113.5" } }] }],
+});
+// what a person sees: the panel (null when closed), and which rows of the list are marked as open
+const panel = page => page.evaluate(() => { const d = document.querySelector("#itemDrawer"), t = s => document.querySelector(s).textContent.trim(); return d.classList.contains("open") ? { title: t("#idTitle"), sub: t("#idSub"), body: t("#idBody") } : null; });
+const marked = page => page.evaluate(() => [...document.querySelectorAll(".view:not([hidden]) tr.urow.open")].map(r => r.cells[0].textContent.trim()));
+const row = (page, text) => page.locator(".view:not([hidden]) tr.urow", { hasText: text }).first();
+const settle = page => page.waitForTimeout(200);
+
+const TESTS = {
+  async "one person"() {
+    const t = await open({ world: world(), view: "people" }), { page } = t; await page.waitForSelector("#userTbl tr.urow");
+    await row(page, "sam@").click(); await settle(page); let p = await panel(page);
+    ok("a click on a person opens the panel, with their name and how many kinds of error", p && p.title === "sam@example.com" && p.sub === "2 kinds of error", p);
+    ok("... and marks that row", JSON.stringify(await marked(page)) === '["sam@example.com"]' && await row(page, "sam@").getAttribute("aria-expanded") === "true");
+    ok("... and explains the most common error straight away, once", /What it means\./.test(p.body) && t.calls.filter(c => c.path === "/api/explain-error").length === 1);
+    await row(page, "jo@").click(); await settle(page); p = await panel(page);
+    ok("a click on another person swaps the panel, without closing it", p && p.title === "jo@example.com" && /Account is locked/.test(p.body) && JSON.stringify(await marked(page)) === '["jo@example.com"]', p);
+    await t.refresh(); ok("a refresh keeps it open on the same person", (await panel(page) || {}).title === "jo@example.com" && (await marked(page)).length === 1);
+    t.w.events.push(fail(1, "JO@example.com", "Box", "Account is locked")); await t.refresh(); await row(page, "jo@example.com").or(row(page, "JO@")).first().click(); ok("... also when their login is now written another way", await panel(page) === null); await row(page, "JO@").or(row(page, "jo@")).first().click(); await settle(page);
+    await row(page, "jo@").click(); await settle(page); ok("a click on the same person closes it, and the mark goes", await panel(page) === null && (await marked(page)).length === 0);
+    await row(page, "sam@").click(); await page.click("#idClose"); ok("the X closes it", await panel(page) === null && (await marked(page)).length === 0);
+    await row(page, "sam@").click(); await page.keyboard.press("Escape"); ok("Escape closes it", await panel(page) === null && (await marked(page)).length === 0);
+    await row(page, "sam@").click(); await t.go("errors"); ok("going to another page closes it", await panel(page) === null);
+    await t.go("people"); ok("... and nothing is marked when you come back", (await marked(page)).length === 0);
+    await row(page, "sam@").click(); await settle(page); await page.locator("#idBody [data-explain]").first().click(); ok("'Hide explanation' hides it", await page.locator("#idBody .xexp:visible").count() === 0);
+    await page.click("#idBody [data-lookup]"); await settle(page); ok("'Open in User lookup' looks the person up, and closes the panel", await panel(page) === null && await page.inputValue("#usearch") === "sam@example.com");
+    ok("no errors in the page", t.errors.length === 0, t.errors); await t.close();
+  },
+  async "one Google app"() {
+    const t = await open({ world: world(), view: "google" }), { page } = t; await page.waitForSelector("#gTbl tr.urow");
+    await row(page, "PDF Tool").click(); await settle(page); let p = await panel(page);
+    ok("a click on a Google app opens the panel: what it can do, who has it, the review", p && p.title === "PDF Tool" && /People with access \(2\)/.test(p.body) && /Not reviewed yet/.test(p.body), p);
+    ok("... and marks that row", (await marked(page)).length === 1 && /PDF Tool/.test((await marked(page))[0]));
+    t.w.google.push(grant(1, "kim@example.com", "PDF Tool", [DRIVE])); await t.refresh(); ok("news about the app reaches the open panel", /People with access \(3\)/.test((await panel(page)).body));
+    await row(page, "Calendly").click(); await settle(page); ok("another app swaps it", (await panel(page)).title === "Calendly" && /Calendly/.test((await marked(page)).join()));
+    await page.click("#idBody [data-gapprove]"); ok("'Approve this app' opens the review window", await page.locator(".modal").count() === 1); await page.click(".modal #aCancel");
+    await row(page, "Calendly").click(); await settle(page); ok("the same app closes it", await panel(page) === null && (await marked(page)).length === 0);
+    await page.evaluate(k => { location.hash = "#/google/" + encodeURIComponent(k); }, await row(page, "PDF Tool").getAttribute("data-gk")); await t.refresh();
+    ok("a link to one app (from an alert or Slack) opens it", (await panel(page) || {}).title === "PDF Tool" && (await marked(page)).length === 1, await panel(page));
+    ok("no errors in the page", t.errors.length === 0, t.errors); await t.close();
+  },
+  async "one device"() {
+    const t = await open({ world: Object.assign(world(), { deviceDelay: q => /1$|sam/.test(q) ? 700 : 0 }), view: "devices" }), { page } = t; await page.waitForSelector("tr.urow[data-dk]");
+    await row(page, "sam-mbp").click(); let p = await panel(page); ok("a click on a device opens the panel and says it is loading", p && p.title === "sam-mbp" && p.sub === "Device health" && /Loading/.test(p.body), p);
+    await row(page, "jo-mbp").click(); await page.waitForTimeout(1000); p = await panel(page);
+    ok("a slow answer about one device never lands in another one's panel", p.title === "jo-mbp" && /SER-2/.test(p.body) && !/SER-1/.test(p.body), p);
+    ok("... and only that row is marked", JSON.stringify(await marked(page)) === '["jo-mbp"]');
+    const asked = t.calls.length; await row(page, "sam-mbp").click(); await settle(page); ok("a device already loaded shows at once, without asking again", /SER-1/.test((await panel(page)).body) && t.calls.length === asked);
+    await row(page, "sam-mbp").click(); ok("the same device closes it", await panel(page) === null && (await marked(page)).length === 0);
+    await row(page, "jo-mbp").focus(); await page.keyboard.press("Enter"); await settle(page); ok("Enter on a row opens it", (await panel(page) || {}).title === "jo-mbp");
+    ok("no errors in the page", t.errors.length === 0, t.errors); await t.close();
+  },
+  async "one security finding"() {
+    const t = await open({ world: world(), width: 2200 }), { page } = t; await page.click("#secRescan"); await page.waitForSelector("[data-secspray]");
+    await row(page, "203.0.113.5").click(); let p = await panel(page); ok("a click on an address opens the panel: where from, how many accounts", p && p.title === "203.0.113.5" && p.sub === "Possible password spray" && /Oslo, Norway/.test(p.body) && JSON.stringify(await marked(page)) === '["203.0.113.5"]', p);
+    await row(page, "jo@example.com").click(); p = await panel(page); ok("a flagged account swaps it, and only that row is marked", p.title === "jo@example.com" && p.sub === "Possible account compromise" && JSON.stringify(await marked(page)) === '["jo@example.com"]', p);
+    await row(page, "jo@example.com").click(); ok("the same row closes it", await panel(page) === null && (await marked(page)).length === 0);
+    await row(page, "jo@example.com").click(); await page.click("#idBody [data-secopenuser]"); await settle(page); ok("'Open in People' goes there, and closes the panel", await panel(page) === null && await page.inputValue("#usearch") === "jo@example.com");
+    ok("no errors in the page", t.errors.length === 0, t.errors); await t.close();
+  },
+};
+(async () => {
+  // each part has its own browser, so they run side by side; what they print stays together
+  const log = console.log, out = {}; const { AsyncLocalStorage } = require("async_hooks"), als = new AsyncLocalStorage(); console.log = (...a) => { const b = als.getStore(); b ? b.push(a.join(" ")) : log(...a); };
+  await Promise.all(Object.entries(TESTS).map(([name, f]) => als.run(out[name] = [], () => f().catch(e => { console.log("FAIL  " + name + " stopped: " + String(e.message).split("\n")[0]); failed++; }))));
+  console.log = log; for (const [name, lines] of Object.entries(out)) log("--- " + name + " ---\n" + lines.join("\n"));
+  log("\n" + pass + " passed, " + failed + " failed"); process.exit(failed ? 1 : 0);
+})();
