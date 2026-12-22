@@ -95,6 +95,16 @@ console.log("--- Google apps ---");
   ok("nothing happens when Google is not connected", run([rule({ type: "gnew", id: "g1" })], ctxOf()).length === 0);
 }
 
+console.log("--- room for every kind ---");
+{
+  const L = (n, type, o) => Array.from({ length: n }, (_, i) => Object.assign({ id: type + i, type }, o));
+  ok("alerts are of four kinds: errors, apps gone silent, Google, and places", ["spike", "new", "silent", "gnew", "gdrift", "location"].map(type => core.kindOf({ type })).join() === "errors,errors,silent,google,google,location");
+  const list = L(300, "location").concat(L(1, "spike"), L(3, "gflag")), kept = core.keepEach(list, 200);
+  ok("many alerts of one kind do not push out another kind", kept.length === 204 && kept.some(a => a.id === "spike0") && kept.filter(a => a.type === "gflag").length === 3);
+  ok("... of each kind the first ones stay (lists are newest first), in the order they were in", kept[0].id === "location0" && kept[199].id === "location199" && kept[200].id === "spike0" && list.length === 304);
+  ok("... and what must stay, stays", core.keepEach(list, 2, a => a.id === "location250").map(a => a.id).join() === "location0,location1,location250,spike0,gflag0,gflag1");
+}
+
 console.log("--- the server engine ---");
 {
   const dir = tmp(), E = [ev(), ev(), ev()], inp = o => Object.assign({ rules: [rule({ slack: true, channel: "#errs" })], events: E, supOf: null, catchingUp: false, silentNames: () => [], google: { configured: false, events: [], approvals: [] }, googleApps: () => [], now: NOW }, o || {});

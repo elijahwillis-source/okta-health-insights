@@ -205,5 +205,10 @@ function runRules(rules,ctx,now){
   for(const k of Object.keys(fired)) if(now-fired[k]>3*864e5) delete fired[k];
   return out;
 }
-return { FAIL, ASSIGN_RE, APP_ACTORS, appOf, userOf, isFail, isAssign, reasonOf, ts, normErr, CATS, CAT_KEYS, catOf, emptyFilter, filterActive, compileFilter, mutePhrase, idRefs, winText, lastText, RISK_RANK, RISK_NAME, RISK_TEXT, SCOPE_RULES, scopeInfo, shortScope, G_NEED, compileRule, recentFails, evalRule, evalSilent, makeNotif, evalGoogleRule, makeGoogleNotif, approvalFrom, googleAppsFrom, runRules };
+/* Lists of alerts are cut somewhere. Every kind has room of its own, so that a flood of one (two hundred sign-ins from a new place) never pushes out another. */
+const kindOf=a=>{ const t=String(a.type||""); return t==="location"? "location" : t==="silent"? "silent" : t[0]==="g"? "google" : "errors"; };
+function keepEach(list,n,always){
+  const left={}; return list.filter(a=>{ const k=kindOf(a); if(left[k]===undefined) left[k]=n; return left[k]-->0 || !!(always&&always(a)); });
+}
+return { kindOf, keepEach, FAIL, ASSIGN_RE, APP_ACTORS, appOf, userOf, isFail, isAssign, reasonOf, ts, normErr, CATS, CAT_KEYS, catOf, emptyFilter, filterActive, compileFilter, mutePhrase, idRefs, winText, lastText, RISK_RANK, RISK_NAME, RISK_TEXT, SCOPE_RULES, scopeInfo, shortScope, G_NEED, compileRule, recentFails, evalRule, evalSilent, makeNotif, evalGoogleRule, makeGoogleNotif, approvalFrom, googleAppsFrom, runRules };
 });

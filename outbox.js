@@ -12,9 +12,9 @@
  *
  * When a channel does not work (renamed, archived), the default channel is told so, at most once an hour, without names or details.
  */
-const { createStore } = require("./store");
+const { createStore } = require("./store"), { keepEach } = require("./public/alerts-core.js");
 const SEC = 1000, MIN = 60 * SEC, HR = 60 * MIN;
-const KEEP = 1000, FEED = 200;
+const KEEP = 500, FEED = 200;                            // of each kind of alert: how many are kept, and how many the page gets
 const GAP = 1100;                                        // between two messages in one channel: Slack takes about one a second
 const DOWN = [5 * SEC, 15 * SEC, MIN, 5 * MIN];          // Slack is away: how long until the next try, after the first, second... failure
 const UNSURE = [MIN, 10 * MIN, HR, 2 * HR];              // no answer in time: each try may be a double, so these are far apart
@@ -49,7 +49,7 @@ function createOutbox({ dir, log, slack, record, clock = realClock }) {
 
   function raise(list) {
     for (const a of list) { if (a.slack.state === "queued" && !slack.configured) a.slack = { ...a.slack, state: "not_configured" }; alerts.unshift(a); }
-    if (alerts.length > KEEP) alerts.length = KEEP;
+    alerts = keepEach(alerts, KEEP, a => a.slack.state === "queued" || a.slack.tell);
     if (list.length) store.saveNow();                    // before the engine saves that it fired: after a crash an alert may come twice, never not at all
     for (const a of list) record({ cat: "alerts", action: a.type === "location" ? "alert.geo" : "alert.fired", target: a.ruleName, detail: inWords(a) });
     pump();
@@ -156,7 +156,7 @@ function createOutbox({ dir, log, slack, record, clock = realClock }) {
     store.flush();
   }
 
-  const recent = since => { const t = since ? Date.parse(since) : 0; return alerts.filter(a => !t || Date.parse(a.createdAt) > t).slice(0, FEED); };
+  const recent = since => { const t = since ? Date.parse(since) : 0; return keepEach(alerts.filter(a => !t || Date.parse(a.createdAt) > t), FEED); };
   const status = () => ({ alerts: alerts.length, waiting: alerts.filter(a => a.slack.state === "queued").length, ...counts, persistent: store.persistent() });
   return { raise, recent, status, start, close };
 }

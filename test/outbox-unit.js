@@ -198,6 +198,15 @@ const soon = async (cond, ms = 3000) => { const t = Date.now(); while (!cond() &
     await x2.box.close(1); const y = world({ dir: x.dir, clock: x.clock }); await y.run(2 * HR); ok("... and is not repeated after the next one", y.calls.length === 0);
   }
 
+  console.log("--- room for every kind ---");
+  {
+    const off = { slack: { state: "off" } }, w = world(), high = w.alert({ severity: "bad", ...off }); w.box.raise([high]); await w.run(MIN); w.box.raise(Array.from({ length: 700 }, () => w.place(off)));
+    ok("hundreds of location alerts do not push another alert off the list", w.box.recent().some(a => a.id === high.id) && w.box.recent().filter(a => a.type === "location").length === 200);
+    ok("... nor out of the saved list, which keeps 500 of each kind", w.box.status().alerts === 501 && read(w.dir).alerts.length === 501);
+    const v = world({ answer: () => DOWN }), waiting = v.place({ severity: "bad" }); v.box.raise([waiting]); await v.run(MIN); v.box.raise(Array.from({ length: 600 }, () => v.place(off)));
+    ok("an alert whose message still waits is never dropped", read(v.dir).alerts.some(a => a.id === waiting.id && a.slack.state === "queued"));
+  }
+
   console.log("--- the disk refuses for a moment ---");
   {
     const dir = tmp(), logs = [], tmpFile = path.join(dir, "x.json." + process.pid + ".tmp"); let n = 1;
