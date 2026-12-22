@@ -152,6 +152,34 @@ const soon = async (cond, ms = 3000) => { const t = Date.now(); while (!cond() &
     const s = w.box.status(); ok("the status counts what is waiting and what was summed up", s.waiting === 0 && s.summarized === 4 && s.failed === 0);
   }
 
+  console.log("--- serious alerts first ---");
+  {
+    const env = { SLACK_MAX_PER_MINUTE: "3", SLACK_SUMMARY_SECONDS: "30" }, low = (w, n, o) => Array.from({ length: n }, (_, i) => w.alert(Object.assign({ severity: "info", title: "Low " + i, ruleName: "Low rule" }, o)));
+    const w = world({ env }), high = w.alert({ severity: "bad", title: "HIGH", ruleName: "Break-in", slack: w.to("#security") }); w.box.raise(low(w, 6, { slack: w.to("#noise") })); await w.run(10 * SEC); high.createdAt = new Date(w.clock.now()).toISOString(); w.box.raise([high]); await w.run(SEC);
+    ok("a High alert is posted at once, although the limit for this minute is used up", w.state(high.id).state === "sent" && w.posts.some(p => p.channel === "#security" && /HIGH/.test(p.text)));
+    const v = world({ env }), h2 = v.alert({ severity: "bad", title: "HIGH" }); v.box.raise([...low(v, 3), h2]); await v.run(10 * SEC);
+    ok("in one channel it goes before the others that wait", v.posts.map(p => p.text.match(/HIGH|Low \d/)[0]).join() === "HIGH,Low 0,Low 1,Low 2");
+    const x = world({ env }), many = Array.from({ length: 5 }, (_, i) => x.alert({ severity: "bad", title: "HIGH " + i, ruleName: "Break-in" })); x.box.raise(many); await x.run(20 * SEC); const l = x.alert({ title: "Low one", severity: "info" }); x.box.raise([l]); await x.run(5 * SEC);
+    ok("High alerts have a limit of their own, so a flood of them stays readable too", x.posts.filter(p => /HIGH/.test(p.text)).length === 3 && many.slice(3).every(a => x.state(a.id).state === "queued"));
+    ok("... and does not use up the limit of the others", x.state(l.id).state === "sent");
+  }
+
+  console.log("--- the message about several alerts ---");
+  {
+    const env = { SLACK_MAX_PER_MINUTE: "1", SLACK_SUMMARY_SECONDS: "10" }, w = world({ env }), mk = (name, severity, channel) => w.alert({ ruleName: name, title: name, severity, slack: w.to(channel) });
+    w.box.raise([mk("Too many errors", "warn", "#a"), mk("Too many errors", "warn", "#a"), mk("A new <Google> app", "info", "#a"), mk("Too many errors", "warn", "#a"), mk("Payroll went silent", "warn", "#b"), mk("Payroll went silent", "warn", "#b")]); await w.run(MIN);
+    const several = w.posts.filter(p => /more alerts/.test(p.text)), a = several.find(p => p.channel === "#a"), b = several.find(p => p.channel === "#b"), t = a && a.blocks[0].text.text;
+    ok("it goes to the channel its alerts belong to, one for each", several.length === 2 && !!a && !!b && !w.posts.some(p => p.channel === "#it"), several.map(p => p.channel).join());
+    ok("it names the alerts, and how often each", !!t && /3 more alerts/.test(t) && /Too many errors \(2\)/.test(t) && /Payroll went silent \(2\)/.test(b.blocks[0].text.text), t);
+    ok("... with names from outside made harmless", !!t && t.includes("A new &lt;Google&gt; app") && !t.includes("<Google>"));
+    ok("... and never calls them location alerts when they are not", !/location/i.test(JSON.stringify(several)));
+    const v = world({ env }), n = (name, severity) => v.alert({ ruleName: name, title: name, severity }); v.box.raise([n("H0", "bad"), n("L0", "info"), n("Quiet thing", "info"), n("Serious thing", "bad"), ...Array.from({ length: 14 }, (_, i) => n("Thing " + i, "info"))]); await v.run(MIN);
+    const big = v.posts.find(p => /more alerts/.test(p.text)).blocks[0].text.text;
+    ok("serious ones come first and are marked", big.indexOf("Serious thing") > 0 && big.indexOf("Serious thing") < big.indexOf("Quiet thing") && /Serious thing.*High/.test(big));
+    ok("a long list is cut short, and says how many kinds are not shown", big.split("\u2022").length - 1 === 10 && /and 6 other/.test(big), big);
+    ok("the short text (the notification) names the most serious one", /Serious thing/.test(v.posts.find(p => /more alerts/.test(p.text)).text));
+  }
+
   console.log("--- the disk refuses for a moment ---");
   {
     const dir = tmp(), logs = [], tmpFile = path.join(dir, "x.json." + process.pid + ".tmp"); let n = 1;

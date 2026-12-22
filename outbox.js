@@ -5,10 +5,10 @@
  * fires; everything after that is here, once.
  *
  * What a message can be (alert.slack.state): off (this alert does not go to Slack), queued (waiting; error and hint say why, once a try went wrong),
- * sent, summarized (counted in a message about several), failed (with the reason), not_configured (Slack is not set up).
+ * sent, summarized (named in a message about several), failed (with the reason), not_configured (Slack is not set up).
  *
  * Everything that waits is in the saved list itself, not in a queue beside it, so a restart forgets nothing. A message that may or may not have arrived
- * is sent again: twice is better than never.
+ * is sent again: twice is better than never. High alerts go before the others and have a limit per minute of their own, so noise never hides one.
  */
 const { createStore } = require("./store");
 const SEC = 1000, MIN = 60 * SEC, HR = 60 * MIN;
@@ -28,6 +28,7 @@ function inWords(a) {
 }
 
 const realClock = { now: () => Date.now(), after(ms, fn) { const t = setTimeout(fn, ms); if (t.unref) t.unref(); return () => clearTimeout(t); } };
+const isHigh = a => a.severity === "bad";
 const born = a => Date.parse(a.createdAt) || 0;
 const laneOf = channel => String(channel || "").replace(/^#/, "").toLowerCase();
 
@@ -54,7 +55,7 @@ function createOutbox({ dir, log, slack, record, clock = realClock }) {
 
   /* ---- sending. Every channel has its own lane: one message at a time, and a lane that must wait holds up nobody else. */
   const lanes = new Map(), flying = new Set(), air = new Set(), counts = { failed: 0, summarized: 0 };
-  let posted = [], alone = 0, cancelWake = null, closing = false;
+  let posted = [], cancelWake = null, closing = false;
   const lane = key => { let l = lanes.get(key); if (!l) lanes.set(key, l = { busy: false, readyAt: 0, down: 0 }); return l; };
   const isWaiting = a => a.slack.state === "queued" && !flying.has(a);
 
@@ -78,9 +79,11 @@ function createOutbox({ dir, log, slack, record, clock = realClock }) {
 
   // the next message of a lane: one alert, or several that go in one message together
   function choose(list, t) {
-    for (const a of list) {
+    posted = posted.filter(x => t - x.t < MIN);
+    const room = high => posted.filter(x => x.high === high).length < slack.limits.perMinute;          // what is on its way counts too
+    for (const a of list.filter(isHigh).concat(list.filter(a => !isHigh(a)))) {
       if (a.slack.bundle || (a.slack.nextAt || 0) > t) continue;
-      posted = posted.filter(x => t - x < MIN); if (posted.length + alone < slack.limits.perMinute) return [a];
+      if (room(isHigh(a))) return [a];
       const open = list.find(x => x.slack.bundle && !x.slack.unsure);                     // too many this minute: from here on they go in one message, a little later
       a.slack = { ...a.slack, bundle: open ? open.slack.bundle : t + slack.limits.summaryMs }; store.save();
     }
@@ -88,10 +91,11 @@ function createOutbox({ dir, log, slack, record, clock = realClock }) {
   }
 
   function send(l, batch, t) {
-    const one = batch.length === 1, first = batch[0]; l.busy = true; if (one) alone++; for (const a of batch) flying.add(a);
-    const p = Promise.resolve().then(() => slack.post({ channel: first.slack.channel, ...(one ? slack.message(first, t - born(first) > LATE) : slack.bundle(batch)) }))
+    const one = batch.length === 1, first = batch[0], late = t - Math.min(...batch.map(born)) > LATE, place = { t, high: isHigh(first) };
+    l.busy = true; if (one) posted.push(place); for (const a of batch) flying.add(a);
+    const p = Promise.resolve().then(() => slack.post({ channel: first.slack.channel, ...(one ? slack.message(first, late) : slack.bundle(batch, late)) }))
       .catch(e => ({ ok: false, why: "refused", error: "message_error: " + e.message })).then(r => {
-        l.busy = false; if (one) alone--; for (const a of batch) flying.delete(a);
+        l.busy = false; for (const a of batch) flying.delete(a); if (r.ok || r.why === "unsure") place.t = clock.now(); else posted = posted.filter(x => x !== place);          // only what reached the channel counts
         answered(l, batch, r, clock.now()); store.saveNow(); pump();
       });
     air.add(p); p.then(() => air.delete(p));
@@ -99,7 +103,7 @@ function createOutbox({ dir, log, slack, record, clock = realClock }) {
 
   function answered(l, batch, r, t) {
     const one = batch.length === 1, wait = patch => { for (const a of batch) a.slack = { ...a.slack, error: r.error, hint: slack.hint(r.error), ...patch(a) }; };
-    l.readyAt = t + GAP; if (one && (r.ok || r.why === "unsure")) posted.push(t);
+    l.readyAt = t + GAP;
     if (r.ok) {
       if (l.down) { l.down = 0; log("Slack: posting works again."); } if (!one) counts.summarized += batch.length;
       for (const a of batch) a.slack = { state: one ? "sent" : "summarized", channel: a.slack.channel, at: new Date(t).toISOString() };

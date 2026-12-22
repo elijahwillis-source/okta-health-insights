@@ -96,10 +96,15 @@ function createSlack({ env, log, fetchFn }) {
     const m = a.where ? alertMessage(a) : genericMessage(a); if (!late) return m;
     return { text: "Late: " + m.text, blocks: m.blocks.concat({ type: "context", elements: [{ type: "mrkdwn", text: "*Sent late.* This alert was raised " + when(a.createdAt) + "." }] }) };
   }
-  // one message about several alerts, so a flood does not make the channel unreadable
-  function bundle(list) {
-    const n = list.length, what = n + " more alert" + (n === 1 ? "" : "s");
-    return { text: "Sightline: " + what + ", not posted one by one", blocks: [{ type: "section", text: { type: "mrkdwn", text: "*" + what + "*, not posted one by one to keep this channel readable." + (publicUrl ? "\n<" + publicUrl + "/#/alerts|Open Sightline> to see them all." : "") } }] };
+  // one message about several alerts, so a flood does not make the channel unreadable. It names them, the serious ones first.
+  function bundle(list, late) {
+    const kinds = new Map(), rank = { bad: 0, warn: 1, info: 2 }, SHOWN = 10;
+    for (const a of list) { const name = a.ruleName || a.title, k = a.severity + "|" + name; if (!kinds.has(k)) kinds.set(k, { name, severity: a.severity, n: 0 }); kinds.get(k).n++; }
+    const all = [...kinds.values()].sort((x, y) => (rank[x.severity] ?? 1) - (rank[y.severity] ?? 1) || y.n - x.n), more = all.length - SHOWN, what = list.length + " more alerts";
+    const lines = all.slice(0, SHOWN).map(k => "\u2022 " + mx(k.name, 100) + (k.n > 1 ? " (" + k.n + ")" : "") + (k.severity === "bad" ? " \u00b7 *High*" : "")); if (more > 0) lines.push("and " + more + " other" + (more === 1 ? "" : "s"));
+    const foot = [], oldest = list.reduce((x, y) => Date.parse(y.createdAt) < Date.parse(x.createdAt) ? y : x);
+    if (late) foot.push("*Sent late.* The first of these was raised " + when(oldest.createdAt) + "."); if (publicUrl) foot.push("<" + publicUrl + "/#/alerts|Open Sightline> to see them all");
+    return { text: "Sightline: " + what + " (" + mx(all[0].name, 100) + (all.length > 1 ? " and others" : "") + ")", blocks: [{ type: "section", text: { type: "mrkdwn", text: "*" + what + "*, not posted one by one to keep this channel readable:\n" + lines.join("\n") } }].concat(foot.length ? [{ type: "context", elements: [{ type: "mrkdwn", text: foot.join("  \u00b7  ") }] }] : []) };
   }
   const info = () => ({ configured, channel: configured ? channel : "", tokenSet: !!token, channelSet: !!channel, maxPerMinute: cap, showIp,
     sent: stats.sent, lastOkAt: stats.lastOkAt, lastError: stats.lastError, lastErrorAt: stats.lastErrorAt,
