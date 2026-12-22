@@ -4,10 +4,18 @@
  * signs a client assertion), the ONE rate-limit gate that paces every call, retries on 429, paging links, and turning a raw
  * System Log event into the slim shape the rest of Sightline uses.
  *
+ * It also knows the System Log's query language, so server.js never builds an Okta address or filter. What it offers:
+ *   readRange({ since, until, kind })   the live poll and the history load: one page of slimmed events at a time, oldest first
+ *   searchUser(queries, days)           everything that mentions a person, newest first
+ *   searchAppFailures(ids, days)        the failures and denies that involve an app, newest first
+ *   searchFailures(days)                every FAILURE and DENY in the org (the security sweep)
+ *   listApps()                          the app inventory
+ *   rateStatus()                        how the gate is doing
  * server.js makes one client with createOkta(cfg, { log }) and never calls Okta any other way (test/okta-unit.js checks).
  * Tests pass a fake fetch (and sleep) instead of a server.
  */
 const crypto = require("crypto");
+const { isFail } = require("./public/alerts-core.js");
 const b64u = b => Buffer.from(b).toString("base64url");
 
 /* ------------------------------------------------------------ the event shape */
@@ -109,7 +117,100 @@ function createOkta(cfg, opts = {}) {
     return { json: await r.json(), next: m ? m[1] : null };
   }
 
-  return { get: oktaGet, rateStatus, _pacing: { rl, gate, noteHeaders, note429 } };   // _pacing: for the pacing tests only
+  /* ------------------------------------------------------------ the System Log */
+  // an address on the System Log; empty values are left out, the rest keep their order
+  const logsUrl = params => cfg.orgUrl + "/api/v1/logs?" + params.filter(([, v]) => v).map(([k, v]) => k + "=" + encodeURIComponent(v)).join("&");
+  const daysAgo = days => new Date(Date.now() - days * 864e5).toISOString();
+  const byNewest = (a, b) => (a.published < b.published ? 1 : a.published > b.published ? -1 : 0);
+
+  // The live poll and the history load. "bg" (history) gets only part of the rate budget. The caller decides when to stop
+  // (it keeps its own page budget); a page with no events means the range is caught up.
+  async function* readRange({ since, until, kind = "fg" }) {
+    let url = logsUrl([["since", since], ["until", until], ["limit", String(cfg.pageSize)], ["sortOrder", "ASCENDING"], ["filter", cfg.logFilter]]);
+    while (url) {
+      const { json, next } = await oktaGet(url, 0, kind);
+      yield { events: json.map(slim), more: !!next };
+      if (!json.length) return;
+      url = next;
+    }
+  }
+
+  // The lookups' shared loop: page through one address into `into` until there is no next page, Okta sends an empty page,
+  // or the page or event cap is reached (then into.truncated). With into.seen, events without an id or seen before are
+  // skipped, and so is any event `keep` rejects.
+  async function collect(url, into, keep) {
+    let pages = 0;
+    while (url) {
+      if (pages >= cfg.lookupMaxPages || into.events.length >= cfg.lookupMaxEvents) { into.truncated = true; break; }
+      const { json, next } = await oktaGet(url); pages++;
+      if (!json.length) break;
+      for (const raw of json) {
+        const e = slim(raw);
+        if (into.seen) {
+          if (!e.id || into.seen.has(e.id) || (keep && !keep(e))) continue;
+          into.seen.add(e.id);
+        }
+        into.events.push(e);
+      }
+      url = next;
+    }
+  }
+  const capNewest = into => {
+    into.events.sort(byNewest);
+    if (into.events.length > cfg.lookupMaxEvents) { into.events.length = cfg.lookupMaxEvents; into.truncated = true; }
+  };
+
+  // Everything that mentions a person (Okta's full-text q=), newest first. Independent of the loaded buffer and of
+  // OKTA_LOG_FILTER, so it works right after a deploy and reaches back up to 90 days.
+  async function searchUser(qs, days) {
+    const since = daysAgo(days), into = { events: [], seen: new Set(), truncated: false };
+    for (const q of qs) await collect(logsUrl([["since", since], ["q", q], ["limit", "1000"], ["sortOrder", "DESCENDING"]]), into);
+    capNewest(into);
+    return { queries: qs, days, since, truncated: into.truncated, count: into.events.length, events: into.events };
+  }
+
+  // The failures and denies that involve an app: as the target of a sign-in or provisioning event, or as the actor
+  // (OAuth clients). If Okta rejects the combined filter, fetch everything for the app and keep the errors here
+  // (serverFiltered: false).
+  async function searchAppFailures(ids, days) {
+    const since = daysAgo(days), url = filter => logsUrl([["since", since], ["filter", filter], ["limit", "1000"], ["sortOrder", "DESCENDING"]]);
+    let into = { events: [], seen: new Set(), truncated: false }, serverFiltered = true;
+    const combos = [];
+    for (const id of ids) for (const field of ["target.id", "actor.id"]) combos.push([field, id]);
+    try {
+      for (const [field, id] of combos) for (const res of ["FAILURE", "DENY"]) await collect(url(`${field} eq "${id}" and outcome.result eq "${res}"`), into, isFail);
+    } catch (err) {
+      if (!/Okta 400/.test(String(err.message))) throw err;
+      serverFiltered = false; into = { events: [], seen: new Set(), truncated: false };
+      for (const [field, id] of combos) await collect(url(`${field} eq "${id}"`), into, isFail);
+    }
+    capNewest(into);
+    return { ids, days, since, serverFiltered, truncated: into.truncated, count: into.events.length, events: into.events };
+  }
+
+  // Every FAILURE and DENY in the org (never every event: that would be the whole log), for the security sweep.
+  // Kept as Okta sent them, not de-duplicated or re-sorted.
+  async function searchFailures(days) {
+    const since = daysAgo(days), into = { events: [], seen: null, truncated: false };
+    for (const res of ["FAILURE", "DENY"]) await collect(logsUrl([["since", since], ["filter", 'outcome.result eq "' + res + '"'], ["limit", "1000"], ["sortOrder", "DESCENDING"]]), into);
+    return { days, since, truncated: into.truncated, events: into.events };
+  }
+
+  /* ------------------------------------------------------------ the app inventory */
+  async function listApps() {
+    let url = `${cfg.orgUrl}/api/v1/apps?limit=200`, pages = 0; const out = [];
+    while (url && pages++ < 50) {
+      const { json, next } = await oktaGet(url);
+      for (const a of json) {
+        const label = (a.label || "").trim();
+        if (label) out.push({ id: a.id, label, status: a.status });
+      }
+      url = next;
+    }
+    return out;
+  }
+
+  return { readRange, searchUser, searchAppFailures, searchFailures, listApps, rateStatus, _pacing: { rl, gate, noteHeaders, note429, get: oktaGet } };   // _pacing: for the tests only
 }
 
 module.exports = { createOkta, slim };

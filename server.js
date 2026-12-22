@@ -87,10 +87,11 @@ const state = {
 };
 
 /* ------------------------------------------------------------ okta */
-// Sign-in, the one rate-limit gate, retries and paging links live in okta.js (tested in test/okta-unit.js). Every Okta call goes through it.
-const { createOkta, slim } = require("./okta.js");
+// Sign-in, the one rate-limit gate, retries, paging and every System Log address live in okta.js (tested in test/okta-unit.js).
+// Every Okta call goes through it: readRange (below), the searches, and listApps.
+const { createOkta } = require("./okta.js");
 const okta = createOkta(cfg, { log });
-const oktaGet = okta.get, rateStatus = okta.rateStatus;
+const rateStatus = okta.rateStatus;
 
 /* ------------------------------------------------------------ data polling */
 function trim() {
@@ -108,15 +109,12 @@ const bf = { floor: null, until: null, active: null, done: false };
 
 // Fetch one range of the System Log (ascending) and ingest it. `finished` means the range is exhausted.
 async function fetchRange(sinceIso, untilIso, kind = "fg") {
-  let url = `${cfg.orgUrl}/api/v1/logs?since=${encodeURIComponent(sinceIso)}` + (untilIso ? `&until=${encodeURIComponent(untilIso)}` : "") +
-    `&limit=${cfg.pageSize}&sortOrder=ASCENDING` + (cfg.logFilter ? `&filter=${encodeURIComponent(cfg.logFilter)}` : "");
   let pages = 0, last = null, finished = false, outOfOrder = false; const fresh = [];
-  while (url) {
-    const { json, next } = await oktaGet(url, 0, kind); pages++;
-    if (!json.length) { finished = true; break; }                // an empty page means we are caught up with this range
-    for (const raw of json) {
-      if (!last || raw.published > last) last = raw.published;   // resume point, even if every event was a duplicate
-      const e = slim(raw);
+  for await (const { events, more } of okta.readRange({ since: sinceIso, until: untilIso, kind })) {
+    pages++;
+    if (!events.length) { finished = true; break; }              // an empty page means we are caught up with this range
+    for (const e of events) {
+      if (!last || e.published > last) last = e.published;       // resume point, even if every event was a duplicate
       if (!e.id || state.ids.has(e.id)) continue;
       state.ids.add(e.id);
       const tail = state.events[state.events.length - 1];
@@ -124,8 +122,7 @@ async function fetchRange(sinceIso, untilIso, kind = "fg") {
       state.events.push(e); noteApp(e); if (kind === "fg") fresh.push(e);
     }
     if (pages >= (kind === "bg" ? Math.min(cfg.maxPagesPerPoll, cfg.backfillPagesPerPoll) : cfg.maxPagesPerPoll)) break;          // yield; resume from `last` next cycle
-    url = next;
-    if (!url) finished = true;                                    // bounded ranges end without a next link
+    if (!more) finished = true;                                   // bounded ranges end without a next link
   }
   if (outOfOrder) state.events.sort(byPublished);                 // older backfill lands before newer events
   if (fresh.length) onFresh(fresh);                               // location alerts: only newly arrived events can raise one
@@ -262,55 +259,21 @@ async function backfillLoop() {
 }
 
 async function refreshApps() {
-  try {
-    let url = `${cfg.orgUrl}/api/v1/apps?limit=200`, out = [], pages = 0;
-    while (url && pages++ < 50) {
-      const { json, next } = await oktaGet(url);
-      for (const a of json) {
-        const label = (a.label || "").trim();
-        if (label) out.push({ id: a.id, label, status: a.status });
-      }
-      url = next;
-    }
-    state.apps = out; state.lastAppsRefresh = new Date().toISOString();
-  } catch (err) { log("apps refresh error:", String(err.message || err)); }
+  try { state.apps = await okta.listApps(); state.lastAppsRefresh = new Date().toISOString(); }
+  catch (err) { log("apps refresh error:", String(err.message || err)); }
 }
 
 /* ----------------------------------------------------------- per-user search */
-// Ask Okta directly for everything that mentions a person, newest first. Independent of the loaded
-// event buffer and of OKTA_LOG_FILTER, so it works right after a deploy and reaches back up to 90 days.
+// okta.searchUser asks Okta directly for everything that mentions a person, newest first. Independent of the loaded
+// event buffer and of OKTA_LOG_FILTER, so it works right after a deploy and reaches back up to 90 days. Cached here for a minute.
 const cleanQ = v => String(v == null ? "" : v).replace(/\s+/g, " ").trim().split(" ").slice(0, 10).map(k => k.slice(0, 40)).join(" ");
-
-async function userSearch(qs, days) {
-  const since = new Date(Date.now() - days * 864e5).toISOString();
-  const seen = new Set(), events = [];
-  let truncated = false;
-  for (const q of qs) {
-    let url = `${cfg.orgUrl}/api/v1/logs?since=${encodeURIComponent(since)}&q=${encodeURIComponent(q)}&limit=1000&sortOrder=DESCENDING`;
-    let pages = 0;
-    while (url) {
-      if (pages >= cfg.lookupMaxPages || events.length >= cfg.lookupMaxEvents) { truncated = true; break; }
-      const { json, next } = await oktaGet(url); pages++;
-      if (!json.length) break;
-      for (const raw of json) {
-        const e = slim(raw);
-        if (!e.id || seen.has(e.id)) continue;
-        seen.add(e.id); events.push(e);
-      }
-      url = next;
-    }
-  }
-  events.sort((a, b) => (a.published < b.published ? 1 : a.published > b.published ? -1 : 0));   // newest first
-  if (events.length > cfg.lookupMaxEvents) { events.length = cfg.lookupMaxEvents; truncated = true; }
-  return { queries: qs, days, since, truncated, count: events.length, events };
-}
 
 const lookupCache = new Map();   // short cache so repeated clicks do not hammer Okta's rate limit
 async function userSearchCached(qs, days) {
   const key = days + "|" + qs.join("|").toLowerCase(), hit = lookupCache.get(key);
   if (hit && Date.now() - hit.at < 60000) return hit.data;
   let data;
-  try { data = await userSearch(qs, days); }
+  try { data = await okta.searchUser(qs, days); }
   catch (err) { const e = new Error("Okta lookup failed: " + String(err.message || err).slice(0, 200)); e.status = 502; throw e; }
   lookupCache.set(key, { at: Date.now(), data });
   if (lookupCache.size > 50) lookupCache.delete(lookupCache.keys().next().value);
@@ -319,47 +282,12 @@ async function userSearchCached(qs, days) {
 
 /* ------------------------------------------------------------- per-app errors */
 const validAppId = id => typeof id === "string" && /^[A-Za-z0-9_-]{10,40}$/.test(id);
-const byNewest = (a, b) => (a.published < b.published ? 1 : a.published > b.published ? -1 : 0);
 
-// Ask Okta for the failures and denies that involve an app: as the target of a sign-in or provisioning
-// event, or as the actor (OAuth clients). Newest first. If Okta rejects the combined filter we fetch
-// everything for the app and keep the errors ourselves (serverFiltered: false).
-async function appSearch(ids, days) {
-  const since = new Date(Date.now() - days * 864e5).toISOString();
-  const seen = new Set(), events = [];
-  let truncated = false, serverFiltered = true;
-  const run = async filter => {
-    let url = `${cfg.orgUrl}/api/v1/logs?since=${encodeURIComponent(since)}&filter=${encodeURIComponent(filter)}&limit=1000&sortOrder=DESCENDING`, pages = 0;
-    while (url) {
-      if (pages >= cfg.lookupMaxPages || events.length >= cfg.lookupMaxEvents) { truncated = true; break; }
-      const { json, next } = await oktaGet(url); pages++;
-      if (!json.length) break;
-      for (const raw of json) {
-        const e = slim(raw);
-        if (!e.id || seen.has(e.id) || !isFail(e)) continue;
-        seen.add(e.id); events.push(e);
-      }
-      url = next;
-    }
-  };
-  const combos = [];
-  for (const id of ids) for (const field of ["target.id", "actor.id"]) combos.push([field, id]);
-  try {
-    for (const [field, id] of combos) for (const res of ["FAILURE", "DENY"]) await run(`${field} eq "${id}" and outcome.result eq "${res}"`);
-  } catch (err) {
-    if (!/Okta 400/.test(String(err.message))) throw err;
-    serverFiltered = false; events.length = 0; seen.clear(); truncated = false;
-    for (const [field, id] of combos) await run(`${field} eq "${id}"`);
-  }
-  events.sort(byNewest);
-  if (events.length > cfg.lookupMaxEvents) { events.length = cfg.lookupMaxEvents; truncated = true; }
-  return { ids, days, since, serverFiltered, truncated, count: events.length, events };
-}
 async function appSearchCached(ids, days) {
   const key = "app|" + days + "|" + ids.join("|"), hit = lookupCache.get(key);
   if (hit && Date.now() - hit.at < 60000) return hit.data;
   let data;
-  try { data = await appSearch(ids, days); }
+  try { data = await okta.searchAppFailures(ids, days); }
   catch (err) { const e = new Error("Okta lookup failed: " + String(err.message || err).slice(0, 200)); e.status = 502; throw e; }
   lookupCache.set(key, { at: Date.now(), data });
   if (lookupCache.size > 50) lookupCache.delete(lookupCache.keys().next().value);
@@ -426,21 +354,6 @@ async function assistantUserLookup(i) {
 //     actually tell whether a failure run was followed by a success somewhere else
 // Bounded on purpose: never returns raw per-event detail for the whole org, only a short ranked summary, and the
 // deeper per-account lookup only runs for the most-failed accounts (maxUsersToCheck), not everyone who ever failed once.
-async function orgFailureSearch(days) {
-  const since = new Date(Date.now() - days * 864e5).toISOString();
-  const events = []; let truncated = false;
-  for (const res of ["FAILURE", "DENY"]) {
-    let url = `${cfg.orgUrl}/api/v1/logs?since=${encodeURIComponent(since)}&filter=${encodeURIComponent('outcome.result eq "' + res + '"')}&limit=1000&sortOrder=DESCENDING`, pages = 0;
-    while (url) {
-      if (pages >= cfg.lookupMaxPages || events.length >= cfg.lookupMaxEvents) { truncated = true; break; }
-      const { json, next } = await oktaGet(url); pages++;
-      if (!json.length) break;
-      for (const raw of json) events.push(slim(raw));
-      url = next;
-    }
-  }
-  return { days, since, truncated, events };
-}
 const orgSearchCache = new Map();   // this pull is expensive (org-wide, up to 90 days), so a repeat search within 5 minutes reuses it
 async function suspiciousActivitySearch(days) {
   days = Math.min(90, Math.max(1, +days || 30));
@@ -448,7 +361,7 @@ async function suspiciousActivitySearch(days) {
   let r;
   if (hit && Date.now() - hit.at < 300000) r = hit.data;
   else {
-    try { r = await orgFailureSearch(days); } catch (err) { const e = new Error("Okta lookup failed: " + String(err.message || err).slice(0, 200)); e.status = 502; throw e; }
+    try { r = await okta.searchFailures(days); } catch (err) { const e = new Error("Okta lookup failed: " + String(err.message || err).slice(0, 200)); e.status = 502; throw e; }
     orgSearchCache.set(key, { at: Date.now(), data: r }); if (orgSearchCache.size > 10) orgSearchCache.delete(orgSearchCache.keys().next().value);
   }
   // only the most-failed accounts get the deeper per-person lookup (security.DEFAULTS.maxUsersToCheck); each one goes through the Okta gate
