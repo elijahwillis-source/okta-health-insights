@@ -76,6 +76,8 @@ console.log("--- the page uses these rules, and keeps no copies ---");
   ok("the page never works out a window bound itself (ref-S.win)", !/ref\s*-\s*S\.win/.test(page), (page.match(/.{40}ref\s*-\s*S\.win.{20}/) || [""])[0]);
   ok("the page never splits errors by the known-errors rule itself", !/supOf\(e\)\s*\?\s*\w+\s*:\s*\w+\)\.push/.test(page) && !/\(S\.showSup\|\|!supOf\(e\)\)/.test(page));
   ok("the page has no own copy of localPart", !/const localPart\s*=\s*x\s*=>/.test(page));
+  ok("the page counts people one way only: V.personOf / V.countPeople, never by exact login or by the first name on the event",
+    !/\.map\(userOf\)|users\.add\(u\)|localPart\(u\)|localPart\(r\[0\]\)|userOf\(x\)===userOf\(e\)|userOf\(e\)===x\.u/.test(page), (page.match(/.{30}(?:\.map\(userOf\)|users\.add\(u\)|localPart\(u\)|localPart\(r\[0\]\)|userOf\(x\)===userOf\(e\)|userOf\(e\)===x\.u).{10}/) || [""])[0]);
   ok("view-core.js has no page state, network or storage", !/\bS\.|\bdocument\.|\bwindow\.|fetch\(|localStorage/.test(fs.readFileSync(path.join(__dirname, "../public/view-core.js"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "")));
 }
 

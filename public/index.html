@@ -967,12 +967,13 @@ function compute(opts){
   // assignment errors by user
   const assignFails=fails.filter(isAssign);
   const byUser=new Map();
-  for(const e of assignFails){ const u=userOf(e)||"(unknown)"; let o=byUser.get(u); if(!o){o={user:u,n:0,apps:new Map(),reasons:new Map(),last:0};byUser.set(u,o);}
+  for(const e of assignFails){ const k=V.personOf(e)||"(unknown)"; let o=byUser.get(k); if(!o){o={key:k,user:userOf(e)||"(unknown)",n:0,apps:new Map(),reasons:new Map(),last:0};byUser.set(k,o);}
+    if(!o.user.includes("@")){ const u=userOf(e); if(u&&u.includes("@")) o.user=u; }      // show the full login when any of their events has it
     o.n++; const a=appOf(e); if(a) o.apps.set(a,(o.apps.get(a)||0)+1); const r=reasonOf(e); o.reasons.set(r,(o.reasons.get(r)||0)+1); o.last=Math.max(o.last,ts(e)); }
   const users=[...byUser.values()].sort((a,b)=>b.n-a.n);
   return {win,fails,tiles,assignFails,users,
     suppressed:hiddenKnown,failsAll,topApps:top(failCountF,8), topReasons:top(countBy(fails,reasonOf),8), topTypes:top(countBy(fails,e=>e.eventType),6),catCounts:countBy(failsAll,catOf),
-    uniqueUsers:new Set(win.map(userOf).filter(Boolean)).size};
+    uniqueUsers:V.countPeople(win)};
 }
 
 /* ---------- render ---------- */
@@ -1205,12 +1206,12 @@ $("#idClose").onclick=closeItemDrawer;
 // and in the page, and keyed by the error text with ids removed so identical errors share one answer.
 function userErrors(u,C){
   const m=new Map();
-  for(const e of C.assignFails){ if((userOf(e)||"(unknown)")!==u.user) continue;
+  for(const e of C.assignFails){ if((V.personOf(e)||"(unknown)")!==u.key) continue;
     const norm=normErr(reasonOf(e)); let o=m.get(norm); if(!o){ o={norm,count:0,apps:new Map(),types:new Map()}; m.set(norm,o); }
     o.count++; const a=appOf(e); if(a) o.apps.set(a,(o.apps.get(a)||0)+1); o.types.set(e.eventType,(o.types.get(e.eventType)||0)+1); }
   return [...m.values()].sort((a,b)=>b.count-a.count).slice(0,5).map(o=>({norm:o.norm,count:o.count,apps:top(o.apps,3).map(x=>x[0]),types:top(o.types,3).map(x=>x[0])}));
 }
-function errImpact(norm,C){ let n=0; const ppl=new Set(); for(const e of C.assignFails){ if(normErr(reasonOf(e))===norm){ n++; const u=userOf(e); if(u) ppl.add(localPart(u)); } } return {n,people:ppl.size}; }
+function errImpact(norm,C){ let n=0; const ppl=new Set(); for(const e of C.assignFails){ if(normErr(reasonOf(e))===norm){ n++; const p=V.personOf(e); if(p) ppl.add(p); } } return {n,people:ppl.size}; }
 const errKey=x=>x.norm+"|"+(x.apps[0]||"");
 function explHTML(st){
   if(!st) return "";
@@ -1235,14 +1236,14 @@ function renderUsersTable(C){
   if(!users.length){ el.innerHTML='<tr><td>'+emptyErrors(C,"users")+'</td></tr>'; return; }
   const th=(k,label)=>'<th class="sortable" data-usort="'+k+'" tabindex="0" role="button" aria-sort="'+(us.key===k? (us.dir==="asc"?"ascending":"descending") : "none")+'" title="Sort by '+label.toLowerCase()+'">'+label+(us.key===k? '<span class="sarrow" aria-hidden="true">'+(us.dir==="asc"?"▲":"▼")+'</span>' : "")+'</th>';
   el.innerHTML='<tr>'+th("user","User")+th("errors","Errors")+th("apps","Apps")+th("reason","Most common reason")+th("last","Last")+'</tr>'+users.slice(0,cap).map(u=>{
-    const open=S.idKind==="user"&&S.idKey===u.user, apps=top(u.apps,3).map(x=>esc(x[0])).join(", ")||"—", r=top(u.reasons,1)[0];
+    const open=S.idKind==="user"&&localPart(S.idKey)===u.key, apps=top(u.apps,3).map(x=>esc(x[0])).join(", ")||"—", r=top(u.reasons,1)[0];
     return '<tr class="urow'+(open?" open":"")+'" data-u="'+esc(u.user)+'" tabindex="0" role="button" aria-expanded="'+open+'"><td><span class="uchev" aria-hidden="true"></span>'+esc(u.user)+'</td><td><span class="pill f">'+u.n+'</span></td><td>'+apps+'</td><td>'+esc(r?normErr(r[0]).slice(0,160)+(normErr(r[0]).length>160?"…":""):"")+'</td><td>'+ago(S.ref-u.last)+'</td></tr>'; }).join("")+(users.length>15? '<tr class="umore"><td colspan="5">Showing '+Math.min(cap,users.length)+' of '+users.length+', '+(cap<users.length? '<button type="button" class="ghost" data-umore="1">Show '+Math.min(25,users.length-cap)+' more</button> ' : "")+(cap>15? '<button type="button" class="ghost" data-uless="1">Show fewer</button>' : "")+'</td></tr>' : "");
   if(S.idKind==="user"&&S.idKey) renderUserDrawerBody(S.idKey);        // keep the open drawer's content fresh, same data this table just used
 }
 // Builds the drawer body for one person's errors, and (re)populates S.xerr (key = error index, since only one
 // person's errors are ever in the drawer at a time) so the explain/full-text/known-error/ask-Iris buttons can find them.
 function userDrawerBody(user,C){
-  const u=C.users.find(x=>x.user===user); if(!u) return null;
+  const u=C.users.find(x=>x.key===localPart(user)); if(!u) return null;
   const errs=userErrors(u,C); S.xerr=new Map();
   const blocks=errs.map((x,ei)=>{ const key=String(ei); S.xerr.set(key,{...x,u:user}); const ek=errKey(x), shown=S.xshown.has(ek), long=x.norm.length>200;
     return '<div class="xerr"><div class="rs"><b>'+fmtN(x.count)+'×</b> <span id="xr-'+key+'">'+esc(long? x.norm.slice(0,200)+"…" : x.norm)+'</span>'+(long?' <span class="lnk" data-full="'+key+'">Show full error</span>':"")+
@@ -1299,7 +1300,7 @@ $("#itemDrawer").addEventListener("click",ev=>{
   const ex=ev.target.closest("[data-explain]"); if(ex){ explainToggle(ex.dataset.explain); return; }
   const fu=ev.target.closest("[data-full]"); if(fu){ const x=S.xerr.get(fu.dataset.full), sp=$("#idBody").querySelector("#xr-"+fu.dataset.full); if(x&&sp){ sp.textContent=x.norm; fu.remove(); } return; }
   const kn=ev.target.closest("[data-knownerr]"); if(kn){ const x=S.xerr.get(kn.dataset.knownerr); if(x) openSuppressEditor({match:{include:phraseFromNorm(x.norm),apps:x.apps.slice(0,1),eventType:(x.types||[])[0]||""}}); return; }
-  const ak=ev.target.closest("[data-askerr]"); if(ak){ const x=S.xerr.get(ak.dataset.askerr); if(x){ const ev=S.events.filter(e=>isFail(e)&&userOf(e)===x.u&&normErr(reasonOf(e))===x.norm).sort((a,b)=>ts(b)-ts(a))[0];
+  const ak=ev.target.closest("[data-askerr]"); if(ak){ const x=S.xerr.get(ak.dataset.askerr); if(x){ const ev=S.events.filter(e=>isFail(e)&&V.personOf(e)===localPart(x.u)&&normErr(reasonOf(e))===x.norm).sort((a,b)=>ts(b)-ts(a))[0];
     if(ev){ const b=eventBrief(ev); ask(b.text,{focus:true,show:b.show}); }
     else ask("Explain this ONE Okta error for this ONE person.\nPerson: "+x.u+"\nReason: “"+x.norm+"”"+(x.apps.length? "\nApp: "+x.apps.join(", ") : "")+(x.types.length? "\nEvent type: "+x.types.join(", ") : "")+"\nThey have had it "+x.count+" time"+(x.count===1?"":"s")+". Stay on this person and this error.",{focus:true,show:"Explain this error for "+x.u}); } return; }
   const lk=ev.target.closest("[data-lookup]"); if(lk){ closeItemDrawer(); openUser(lk.dataset.lookup); return; }
@@ -1399,7 +1400,7 @@ $("#errView").addEventListener("change",ev=>{ if(ev.target.id==="eShowSup"){ S.s
 function rulePhrase(e){ const r=String(reasonOf(e)).split(/["\s=:][0-9a-f]{12,}/i)[0].trim(); return r.slice(0,100); }
 function renderErrorsView(C){
   const el=$("#errView"), kn=C.suppressed.length, epred=compileFilter(S.efil); const errs=(epred? C.failsAll.filter(epred) : C.failsAll.slice()).sort((a,b)=>ts(b)-ts(a));
-  const people=new Set(errs.map(e=>{ const r=idRefs(e)[0]; return r? localPart(r[0]) : null; }).filter(Boolean)).size, apps=new Set(errs.map(appOf).filter(Boolean)).size;
+  const people=V.countPeople(errs), apps=new Set(errs.map(appOf).filter(Boolean)).size;
   const last=errs.length? ts(errs[0]) : 0, shown=Math.min(errs.length,S.errShown||50), on=filterActive(S.efil);
   const byCat=CAT_KEYS.map(k=>[k,errs.filter(e=>catOf(e)===k).length]).filter(x=>x[1]);
   const mx=byCat.length? Math.max(...byCat.map(x=>x[1])) : 1;
@@ -1782,16 +1783,15 @@ function renderApp(){
   }
   const allErrs=appErrorEvents(app).sort((a,b)=>ts(b)-ts(a)), apred=compileFilter(S.afil), errs=apred? allErrs.filter(apred) : allErrs;
   S.lcounts.app=countBy(allErrs,catOf);
-  const personOf=e=>{ const r=idRefs(e)[0]; return r? localPart(r[0]) : null; };
-  const people=new Set(errs.map(personOf).filter(Boolean));
-  const why=top(countBy(errs,e=>normErr(reasonOf(e))),6).map(([reason,n])=>({reason,n,people:new Set(errs.filter(e=>normErr(reasonOf(e))===reason).map(personOf).filter(Boolean)).size}));
+  const people=V.countPeople(errs);
+  const why=top(countBy(errs,e=>normErr(reasonOf(e))),6).map(([reason,n])=>({reason,n,people:V.countPeople(errs.filter(e=>normErr(reasonOf(e))===reason))}));
   const last=errs.length? ts(errs[0]) : 0;
   const winTxt=S.win? "the last "+Math.round(S.win/864e5)+" day"+(S.win>864e5*1.5?"s":"") : (S.asource==="okta"?"the last 90 days":"all loaded events");
   const src=S.asource==="okta"? "Asked Okta directly for failures and denies"+(S.atrunc?", showing the most recent only; narrow the Window for the full picture":"")+(S.afiltered===false?" (Okta could not pre-filter, so the errors were picked out here)":"")
                               : "From the events already loaded (errors only)";
   res.innerHTML='<div><b>'+esc(app.name)+'</b></div><div class="ids">'+esc(src)+', '+esc(winTxt)+' (change “Window” above)</div>'+
     (S.anote?'<div class="empty">'+esc(S.anote)+'</div>':"")+
-    '<div class="ukpis">'+[["Errors",fmtN(errs.length),errs.length?"bad":""],["People affected",fmtN(people.size),people.size?"warn":""],["Kinds of error",fmtN(new Set(errs.map(reasonOf)).size),""],["Last error",last?ago(Date.now()-last):"—",""]]
+    '<div class="ukpis">'+[["Errors",fmtN(errs.length),errs.length?"bad":""],["People affected",fmtN(people),people?"warn":""],["Kinds of error",fmtN(new Set(errs.map(reasonOf)).size),""],["Last error",last?ago(Date.now()-last):"—",""]]
       .map(k=>'<div class="ukpi '+k[2]+'"><div class="l">'+k[0]+'</div><div class="v">'+k[1]+'</div></div>').join("")+'</div>'+
     (errs.length? '<div class="ids">Errors per day</div>'+dayBars(errs)+'<div class="why"><b>What is going wrong</b>'+why.map(w=>'<div>'+fmtN(w.n)+'× '+esc(w.reason)+(w.people?' <span class="ids">('+fmtN(w.people)+' '+(w.people===1?"person":"people")+')</span>':"")+'</div>').join("")+'</div>'
                  : (apred&&allErrs.length? '<div class="empty">No errors match your filters ('+fmtN(allErrs.length)+' hidden). <button type="button" class="ghost" data-fa="clear" data-fs="app">Clear filters</button></div>' : '<div class="empty">No errors for this app in this window.</div>'))+
@@ -2020,7 +2020,7 @@ function renderTopAppsTable(C){
   if(!C.topApps.length){ el.innerHTML=emptyErrors(C,"apps"); return; }
   const by=new Map();
   for(const e of C.fails){ const a=appOf(e); if(!a) continue; let o=by.get(a); if(!o){ o={users:new Set(),reasons:new Map(),last:0}; by.set(a,o); }
-    const u=userOf(e); if(u) o.users.add(u); const r=reasonOf(e); if(r!=null) o.reasons.set(r,(o.reasons.get(r)||0)+1); const t=ts(e); if(t>o.last) o.last=t; }
+    const p=V.personOf(e); if(p) o.users.add(p); const r=reasonOf(e); if(r!=null) o.reasons.set(r,(o.reasons.get(r)||0)+1); const t=ts(e); if(t>o.last) o.last=t; }
   const total=C.fails.length||1;
   el.innerHTML='<div class="scroll"><table class="dtable"><thead><tr><th scope="col">App</th><th scope="col" class="num">Errors</th><th scope="col" class="num">People</th><th scope="col">Most common reason</th><th scope="col">Last error</th></tr></thead><tbody>'+
     C.topApps.slice(0,6).map(([a,n])=>{ const o=by.get(a)||{users:new Set(),reasons:new Map(),last:0}, r=top(o.reasons,1)[0], sev=n>=total*.25? "bad" : n>=total*.1? "warn" : "";
@@ -2933,7 +2933,7 @@ function policyRefresh(){ render(); renderPolicy(); if(S.view==="google") render
 // what a rule would hide right now, so nobody saves one blind
 function impactOf(match,exceptId){
   const test=compileRule({match}), all=S.C? S.C.win.filter(isFail) : [], people=new Set(), apps=new Set(); let n=0, already=0;
-  for(const e of all){ if(!test(e)) continue; n++; const u=userOf(e); if(u) people.add(localPart(u)); const a=appOf(e); if(a) apps.add(a); const h=supOf(e); if(h&&h.id!==exceptId) already++; }
+  for(const e of all){ if(!test(e)) continue; n++; const u=V.personOf(e); if(u) people.add(u); const a=appOf(e); if(a) apps.add(a); const h=supOf(e); if(h&&h.id!==exceptId) already++; }
   return {n,people:people.size,apps:apps.size,already,total:all.length};
 }
 function phraseFromNorm(norm){ return String(norm||"").split("<id>")[0].replace(/[\s:"=]+$/,"").trim().slice(0,100); }
@@ -3148,7 +3148,7 @@ function deckData(){
   const end=Math.ceil(S.ref/H)*H, nH=Math.max(1,Math.min(168,S.win? Math.round(S.win/H) : 168)), start=end-nH*H;
   const hourTotal=new Array(nH).fill(0), hourFail=new Array(nH).fill(0);
   for(const e of C.win){ const i=Math.floor((ts(e)-start)/H); if(i>=0&&i<nH){ hourTotal[i]++; if(isFail(e)) hourFail[i]++; } }
-  const personKey=e=>{ const u=userOf(e); return u? localPart(u) : null; };
+  const personKey=V.personOf;
   const topReasons=top(countBy(C.fails,reasonOf),8).map(([reason,n])=>{
     const ev=C.fails.filter(e=>reasonOf(e)===reason), users=countBy(ev,personKey);
     return {reason,count:n,apps:top(countBy(ev,appOf),5).map(([app,count])=>({app,count})),distinctPeople:users.size,errorsPerPerson:top(users,10).map(x=>x[1])};
@@ -3197,9 +3197,9 @@ function md(t){
 function eventBrief(e){
   const who=userOf(e)||"(no person on this event)", app=appOf(e)||"(none)", t=ts(e), res=(e.outcome&&e.outcome.result)||"", norm=normErr(reasonOf(e));
   const hhmm=ms=>new Date(ms).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",second:"2-digit"});
-  const near=userOf(e)? S.events.filter(x=>x!==e&&userOf(x)===userOf(e)&&Math.abs(ts(x)-t)<=15*60000).sort((a,b)=>Math.abs(ts(a)-t)-Math.abs(ts(b)-t)).slice(0,8).sort((a,b)=>ts(a)-ts(b)) : [];
+  const me=V.personOf(e), near=me? S.events.filter(x=>x!==e&&V.personOf(x)===me&&Math.abs(ts(x)-t)<=15*60000).sort((a,b)=>Math.abs(ts(a)-t)-Math.abs(ts(b)-t)).slice(0,8).sort((a,b)=>ts(a)-ts(b)) : [];
   const line=x=>"- "+hhmm(ts(x))+"  "+x.eventType+"  "+((x.outcome&&x.outcome.result)||"")+(appOf(x)? "  ["+appOf(x)+"]" : "")+(isFail(x)? "  “"+reasonOf(x).slice(0,90)+"”" : "");
-  const same=S.events.filter(x=>isFail(x)&&normErr(reasonOf(x))===norm), mine=same.filter(x=>userOf(x)===userOf(e)).length, people=new Set(same.map(userOf)).size;
+  const same=S.events.filter(x=>isFail(x)&&normErr(reasonOf(x))===norm), mine=same.filter(x=>V.personOf(x)===me).length, people=V.countPeople(same);
   const involved=(e.target||[]).slice(0,4).map(x=>x.type+": "+(x.displayName||x.alternateId||x.id)).join("; ");
   const text=["Explain this ONE Okta error for this ONE person.","Person: "+who,"When: "+new Date(t).toLocaleString()+" ("+new Date(t).toISOString()+")","App: "+app,"Event type: "+e.eventType,"Result: "+res,"Reason: “"+reasonOf(e).slice(0,400)+"”",involved? "Involved: "+involved : "",
     "What else happened for this person within 15 minutes of it (oldest first):",near.length? near.map(line).join("\n") : "- (nothing else in the loaded data)",
