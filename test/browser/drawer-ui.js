@@ -63,6 +63,16 @@ const TESTS = {
     await row(page, "jo-mbp").focus(); await page.keyboard.press("Enter"); await settle(page); ok("Enter on a row opens it", (await panel(page) || {}).title === "jo-mbp");
     ok("no errors in the page", t.errors.length === 0, t.errors); await t.close();
   },
+  async "two devices with the same name"() {
+    const w = world(); w.devices = [device("macbook-pro", "SER-A"), device("macbook-pro", "SER-B"), device("", "SER-C")];
+    const t = await open({ world: w, view: "devices" }), { page } = t; await page.waitForSelector("tr.urow[data-dk]");
+    const serials = () => page.evaluate(() => [...document.querySelectorAll("#devicesView tr.urow.open")].map(r => r.cells[1].textContent.trim()).join());
+    await row(page, "SER-B").click(); await settle(page); let p = await panel(page); ok("a click opens the one that was clicked, and only its row is marked", p.title === "macbook-pro" && /SER-B/.test(p.body) && await serials() === "SER-B", [p, await serials()]);
+    await row(page, "SER-A").click(); await settle(page); p = await panel(page); ok("a click on its namesake swaps to that one, instead of closing", p && /SER-A/.test(p.body) && await serials() === "SER-A", [p, await serials()]);
+    await row(page, "SER-C").click(); await settle(page); p = await panel(page); ok("a device without a name is called by its serial number", p.title === "SER-C" && await serials() === "SER-C", p);
+    await row(page, "SER-B").click(); w.devices = [w.devices[1]]; await page.fill("#dsearch", "SER-B"); await page.waitForTimeout(600); p = await panel(page); ok("searching the list keeps the open device, its name and its details", p.title === "macbook-pro" && /SER-B/.test(p.body), p);
+    ok("no errors in the page", t.errors.length === 0, t.errors); await t.close();
+  },
   async "one security finding"() {
     const t = await open({ world: world(), width: 2200 }), { page } = t; await page.click("#secRescan"); await page.waitForSelector("[data-secspray]");
     await row(page, "203.0.113.5").click(); let p = await panel(page); ok("a click on an address opens the panel: where from, how many accounts", p && p.title === "203.0.113.5" && p.sub === "Possible password spray" && /Oslo, Norway/.test(p.body) && JSON.stringify(await marked(page)) === '["203.0.113.5"]', p);

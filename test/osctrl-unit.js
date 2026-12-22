@@ -68,6 +68,8 @@ console.log("\n--- against the mock server ---");
       ok("auth mode '" + mode + "': a serial resolves even though the server's own q= search never looks at hardware_serial", !bySerial.error && !!bySerial.node && bySerial.node.hostname === "jdoe-mbp.corp.local");
       const ambiguousSerial = await o.resolveDevice("C02");
       ok("auth mode '" + mode + "': an ambiguous serial prefix matching more than one device is reported, not silently resolved", !!ambiguousSerial.error && Array.isArray(ambiguousSerial.matches) && ambiguousSerial.matches.length === 2);
+      const byId = await o.deviceDetail("u-2");
+      ok("auth mode '" + mode + "': osctrl's own id finds exactly that device (the page asks by it, so two Macs with the same name are never mixed up)", !byId.error && byId.identity.uuid === "u-2" && byId.identity.hostname === "asmith-air.corp.local", JSON.stringify(byId).slice(0, 160));
       const summaries = await o.deviceSummaries("");
       const asmithSummary = summaries.find(s => s.hostname === "asmith-air.corp.local");
       const asmithDetail = await o.deviceDetail("asmith-air");

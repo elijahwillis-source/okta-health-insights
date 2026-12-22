@@ -2781,6 +2781,7 @@ async function loadDevices(){
   }catch(err){ S.d.error=err.message; }
   S.d.loading=false; S.d.loadedAt=Date.now(); renderDevicesView();
 }
+const deviceKey=d=>d.uuid||d.serial||d.hostname;      // two Macs can have the same name; osctrl's own id (or the serial number) tells them apart
 function deviceDrawerBody(key){
   const det=S.d.detail[key];
   return !det||det.loading? '<div class="empty">Loading…</div>' : det.error? '<div class="gwarn"><b>Could not load this device:</b> '+esc(det.error)+'</div>' : deviceDetailHTML(det.data);
@@ -2794,7 +2795,7 @@ async function loadDeviceDetail(key){
   drawer.refresh("device",key);
 }
 drawer.register("device",{ redraw(){ renderDevicesView(); }, opened(key){ if(!S.d.detail[key]) loadDeviceDetail(key); },
-  content(key){ const d=(S.d.list||[]).find(x=>(x.hostname||x.serial||x.uuid)===key); return {title:(d&&d.hostname)||key,sub:"Device health",body:deviceDrawerBody(key)}; } });
+  content(key){ const d=(S.d.list||[]).find(x=>deviceKey(x)===key); return {title:d? d.hostname||d.serial||key : null,sub:"Device health",body:deviceDrawerBody(key)}; } });
 function deviceSetupHTML(){
   return '<div class="card"><h2>Device health</h2><p class="hint">Connect osctrl to see OS, battery, disk, uptime and installed apps for every enrolled Mac, with a 0-100 health score, and give Iris six live troubleshooting checks. Set <code>OSCTRL_API_URL</code>, <code>OSCTRL_API_USER</code> and <code>OSCTRL_API_PASSWORD</code> and redeploy. This dashboard only ever reads: the account it signs in as cannot write, carve or remediate anything.</p></div>';
 }
@@ -2807,7 +2808,7 @@ function renderDevicesView(auto){
   stEl.innerHTML= S.d.loading&&!S.d.list? "" : '<span>'+(S.d.list?fmtN(S.d.list.length):0)+' enrolled device'+(S.d.list&&S.d.list.length===1?"":"s")+', read-only</span>'+(S.d.loadedAt?', updated '+esc(new Date(S.d.loadedAt).toLocaleTimeString()):"")+' <button type="button" class="ghost" id="dRefresh">Refresh</button>';
   const list=S.d.list||[], q=esc(S.d.q||"");
   const rows=list.map(d=>{
-    const key=d.hostname||d.serial||d.uuid, open=drawer.isOpen("device",key), band=d.healthBand||"monitor";
+    const key=deviceKey(d), open=drawer.isOpen("device",key), band=d.healthBand||"monitor";
     return '<tr class="urow'+(open?" open":"")+'" data-dk="'+esc(key)+'" tabindex="0" role="button" aria-expanded="'+open+'"><td><span class="uchev" aria-hidden="true"></span>'+esc(d.hostname||"(no hostname)")+'</td><td class="mono">'+esc(d.serial||"—")+'</td><td>'+esc(d.platformVersion||"—")+'</td><td>'+(d.lastSeen?esc(ago(S.ref-Date.parse(d.lastSeen))):"—")+'</td><td><span class="rk '+D_BAND_RK[band]+'">'+(d.healthScore==null?"—":d.healthScore)+', '+D_BAND_TEXT[band]+'</span></td></tr>'; }).join("");
   el.innerHTML = (S.d.error? '<div class="gwarn"><b>Device health problem:</b> '+esc(S.d.error)+'</div>':"")+
     '<div class="card"><h2>Devices</h2><p class="hint">Click a device for the full picture: OS, agent, battery, storage, uptime and installed apps.</p>'+
