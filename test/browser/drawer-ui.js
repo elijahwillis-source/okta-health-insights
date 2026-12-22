@@ -71,6 +71,18 @@ const TESTS = {
     await row(page, "jo@example.com").click(); await page.click("#idBody [data-secopenuser]"); await settle(page); ok("'Open in People' goes there, and closes the panel", await panel(page) === null && await page.inputValue("#usearch") === "jo@example.com");
     ok("no errors in the page", t.errors.length === 0, t.errors); await t.close();
   },
+  async "Iris next to it"() {
+    const t = await open({ world: world(), view: "people" }), { page } = t; await page.waitForSelector("#userTbl tr.urow");
+    // how much of Iris the panel covers, and what is really on top in the middle of each
+    const look = () => page.evaluate(() => { const b = s => document.querySelector(s).getBoundingClientRect(), i = b("#assistant"), p = b("#itemDrawer"), top = r => { const e = document.elementFromPoint(r.left + r.width / 2, r.top + 200); return e && (e.closest("#assistant") ? "iris" : e.closest("#itemDrawer") ? "panel" : "list"); };
+      return { panel: document.querySelector("#itemDrawer").classList.contains("open"), covered: Math.round(Math.max(0, i.right - Math.max(i.left, p.left)) - Math.max(0, i.right - Math.max(i.left, p.right))), overIris: top(i), overPanel: top(p), width: Math.round(p.width), left: Math.round(p.left) }; });
+    for (const width of [900, 1100, 1440, 1920]) { await page.setViewportSize({ width, height: 900 }); await row(page, "sam@").click({ position: { x: 20, y: 10 } }); await page.locator("#idBody [data-askerr]").first().click(); await page.waitForTimeout(400); const l = await look();
+      ok("at " + width + " wide, 'Ask Iris' shows her next to the panel, neither one covered", l.panel && l.covered === 0 && l.overIris === "iris" && l.overPanel === "panel" && l.width >= 400 && l.left >= 60, l);
+      await page.click("#dclose"); await settle(page); ok("... and when she closes, the panel goes back to the edge", await page.evaluate(() => Math.round(innerWidth - document.querySelector("#itemDrawer").getBoundingClientRect().right)) === 0); await page.keyboard.press("Escape"); }
+    await page.setViewportSize({ width: 760, height: 900 }); await row(page, "sam@").click({ position: { x: 20, y: 10 } }); await page.locator("#idBody [data-askerr]").first().click(); await page.waitForTimeout(500); let l = await look();
+    ok("on a small screen there is room for one: the panel closes and Iris shows", !l.panel && l.overIris === "iris", l);
+    ok("no errors in the page", t.errors.length === 0, t.errors); await t.close();
+  },
 };
 (async () => {
   // each part has its own browser, so they run side by side; what they print stays together

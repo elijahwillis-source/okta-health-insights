@@ -231,15 +231,17 @@ html.assist .drawer{visibility:visible;transition-delay:0s}
 /* ---- item detail drawer: one device, person or app at a time, so switching never means scrolling ----
    No backdrop on purpose: the whole point is that the list underneath stays live and clickable, so picking a
    different row swaps the drawer instead of needing a close-then-reopen round trip. Esc, the X, or clicking the
-   same row again close it. */
-.idrawer{position:fixed;top:0;right:0;bottom:0;width:min(560px,94vw);background:var(--surface);border-left:1px solid var(--border);box-shadow:var(--shadow);z-index:39;display:flex;flex-direction:column;transform:translateX(104%);visibility:hidden;transition:transform .32s cubic-bezier(.2,.8,.2,1),visibility 0s linear .32s}
+   same row again close it. While Iris is open it stands next to her column (--aw), never on top of her: "Ask Iris"
+   is one of its buttons. Under her (z-index) so it slides out from behind her. On a small screen there is room for
+   one of the two, and openAssistant closes this one. */
+.idrawer{position:fixed;top:0;right:var(--aw);bottom:0;width:min(560px,94vw,100vw - 68px - var(--aw));background:var(--surface);border-left:1px solid var(--border);box-shadow:var(--shadow);z-index:29;display:flex;flex-direction:column;transform:translateX(104%);visibility:hidden;transition:transform .32s cubic-bezier(.2,.8,.2,1),visibility 0s linear .32s}
 .idrawer.open{transform:none;visibility:visible;transition:transform .32s cubic-bezier(.2,.8,.2,1)}
 .idrawer .iclose{position:absolute;top:10px;right:12px;z-index:2;background:transparent;border:none}
 .idhead{padding:16px 48px 12px 24px;border-bottom:1px solid var(--border);flex:none}
 .idhead h2{margin:0;font-size:16px;overflow-wrap:anywhere}
 .idsub{margin:4px 0 0;font-size:13px;color:var(--muted)}
 .idbody{padding:16px 24px 36px;overflow-y:auto;flex:1;min-height:0}
-@media (max-width:600px){.idrawer{width:100%}}
+@media (max-width:899px){.idrawer{z-index:39;width:min(560px,94vw)}}@media (max-width:600px){.idrawer{width:100%}}
 @media (prefers-reduced-motion:reduce){.idrawer{transition:none}}
 .ctl{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted)}
 select,button,input[type=text]{font:inherit;line-height:18px;color:var(--text);background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:8px 12px;transition:background-color .15s var(--ease),border-color .15s var(--ease),color .15s var(--ease),transform .1s var(--ease)}
@@ -1845,7 +1847,7 @@ function syncNav(){ const c=!!prefs.collapsed||tightNav(); $("#shell").classList
 function openAssistant(on){
   const d=$("#assistant"); const open= on===undefined? !d.classList.contains("open") : !!on;
   d.classList.toggle("open",open); d.setAttribute("aria-hidden",String(!open)); document.documentElement.classList.toggle("assist",open);
-  syncNav(); if(open) setAw();
+  syncNav(); if(open) setAw(); if(open&&window.matchMedia("(max-width:899px)").matches) drawer.close();      // room for one: she covers the page there
   for(const id of ["#navAssistant","#topAssistant"]){ const b=$(id); if(b) b.setAttribute("aria-expanded",String(open)); }
   if(open) setTimeout(()=>{ try{ $("#q").focus(); }catch(_){} },280);
 }
