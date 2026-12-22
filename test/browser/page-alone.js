@@ -16,7 +16,7 @@ const grant = (minutesAgo, who, app, scopes, more) => Object.assign({ id: "g" + 
 const device = (hostname, serial, more) => Object.assign({ hostname, serial, uuid: "uuid-" + serial, platform: "darwin", platformVersion: "15.1", lastSeen: new Date(NOW - 6e5).toISOString(), healthScore: 92, healthBand: "healthy" }, more);
 
 async function open({ world = {}, view = "overview", width = 1440, height = 900, reducedMotion = "reduce" } = {}) {
-  const w = Object.assign({ events: [], google: [], devices: [], spray: [], compromised: [], approvals: [], suppressions: [], assistant: true, deviceWait: () => null, explain: () => "What it means." }, world), calls = [];
+  const w = Object.assign({ events: [], google: [], devices: [], spray: [], compromised: [], approvals: [], suppressions: [], alerts: [], slack: null, assistant: true, deviceWait: () => null, explain: () => "What it means." }, world), calls = [];
   const browser = await chromium.launch(), ctx = await browser.newContext({ viewport: { width, height }, colorScheme: "light", reducedMotion }), page = await ctx.newPage(), errors = [];
   await ctx.addInitScript(() => { try { localStorage.setItem("okta.pname", JSON.stringify("Dana Admin")); } catch (e) { /* ignore */ } });
   // how many answers the page is waiting for or still reading (see quiet, below)
@@ -27,9 +27,9 @@ async function open({ world = {}, view = "overview", width = 1440, height = 900,
   const answers = {
     "/api/me": () => ({ authenticated: true, name: "Open access", email: "", role: "owner", via: "open", roleBased: false, assistantRole: "user" }),
     "/api/status": () => ({ live: true, org: "example", assistant: w.assistant, serverTime: NOW, eventCount: w.events.length, appCount: 0, lastPollOk: new Date(NOW).toISOString(), lastError: null, catchingUp: false, lookbackDays: 7, catchUp: { headCaughtUp: true, historyDone: true, pct: 100 }, lookup: true, appLookup: true,
-      google: { configured: w.google.length > 0, admin: "admin@example.com", events: w.google.length, lookbackDays: 30, newest: NOW, seq: w.google.length, epoch: 1 }, osctrl: { configured: w.devices.length > 0 }, slack: { configured: false } }),
+      google: { configured: w.google.length > 0, admin: "admin@example.com", events: w.google.length, lookbackDays: 30, newest: NOW, seq: w.google.length, epoch: 1 }, osctrl: { configured: w.devices.length > 0 }, slack: { configured: !!w.slack } }),
     "/api/events": () => ({ serverTime: NOW, total: w.events.length, events: w.events }),
-    "/api/apps": () => ({ apps: [], items: [] }), "/api/alerts/feed": () => ({ serverTime: NOW, alerts: [] }),
+    "/api/apps": () => ({ apps: [], items: [] }), "/api/alerts/feed": () => ({ serverTime: NOW, alerts: w.alerts }), "/api/slack": () => w.slack || { configured: false },
     "/api/policy": () => ({ suppressions: w.suppressions, approvals: w.approvals, alertRules: null, geoRules: [], meta: { version: 1, persistent: true, canEdit: true, actor: { name: "unknown" }, roleBased: false } }),
     "/api/google/events": () => ({ events: w.google, total: w.google.length, seq: w.google.length, epoch: 1, serverTime: NOW }),
     "/api/security/suspicious-activity": () => ({ searchedDays: 7, failuresAndDeniesScanned: 120, passwordSprayIndicators: w.spray, possibleCompromisedAccounts: w.compromised }),
@@ -63,4 +63,6 @@ async function open({ world = {}, view = "overview", width = 1440, height = 900,
   const go = async v => { await page.click('#side [data-view="' + v + '"]'); await quiet(); };
   return { page, w, calls, errors, quiet, refresh, go, close: () => browser.close() };
 }
-module.exports = { open, fail, grant, device, NOW };
+// one alert the server raised; slack is what happened to its message
+const alert = (minutesAgo, slack, more) => { const at = new Date(NOW - minutesAgo * 6e4).toISOString(), id = "sa_" + (++n); return Object.assign({ id, createdAt: at, ts: at, ruleId: "r1", ruleName: "Too many errors", type: "spike", severity: "warn", title: "Alert " + id, body: "12 errors in the last hour", link: { view: "errors" }, slack }, more); };
+module.exports = { open, fail, grant, device, alert, NOW };

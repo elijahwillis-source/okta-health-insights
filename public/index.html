@@ -184,7 +184,7 @@ button:disabled{opacity:.5;cursor:not-allowed}
 .nitem,.toast{display:flex;gap:8px;align-items:flex-start;padding:8px 12px;border-radius:8px;cursor:pointer;text-align:left}
 .nitem:hover{background:var(--surface2)}.nitem.unread{background:var(--accent-soft)}.nitem.unread:hover{filter:brightness(1.05)}
 .ndot{flex:none;width:8px;height:8px;border-radius:50%;margin-top:6px;background:var(--muted)}.warn .ndot{background:var(--warn)}.bad .ndot{background:var(--bad)}.info .ndot{background:var(--accent)}
-.nbody{display:flex;flex-direction:column;gap:2px;min-width:0;font-size:13px}.nbody b{font-size:13px}.nbody span{color:var(--muted);overflow-wrap:anywhere}.nbody small{color:var(--muted);font-size:12px}
+.nbody{display:flex;flex-direction:column;gap:2px;min-width:0;font-size:13px}.nbody b{font-size:13px}.nbody span{color:var(--muted);overflow-wrap:anywhere}.nbody small{color:var(--muted);font-size:12px}.nbody .nslack{overflow-wrap:anywhere}.nbody .nslack.no{color:var(--bad)}
 .nact{display:flex;gap:8px;margin-top:8px}.nact button{font-size:12px;padding:2px 8px}
 #notifPanel{position:absolute;right:0;top:44px;width:min(400px,92vw);background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:12px;box-shadow:var(--shadow);z-index:60;overflow:hidden}
 #notifPanel[hidden]{display:none}.nhead,.nfoot,.nhead2{display:flex;align-items:center;gap:8px;padding:8px 12px}.nhead{border-bottom:1px solid var(--border)}.nfoot{border-top:1px solid var(--border)}.nhead2{padding:0 0 8px}
@@ -1855,7 +1855,7 @@ function placeNavMark(){
 try{ if(window.ResizeObserver) new ResizeObserver(()=>placeNavMark()).observe(document.getElementById("side")); }catch(_){}
 function go(v){ try{ if(currentView()!==v) location.hash="#/"+v; }catch(_){} showView(v); }
 function hashGoogleApp(){ try{ const m=String(location.hash||"").match(/^#\/google\/([^?]+)/); return m? decodeURIComponent(m[1]) : ""; }catch(_){ return ""; } }
-try{ window.addEventListener("hashchange",()=>{ const ga=hashGoogleApp(); if(ga) S.gfocus=ga; showView(currentView()); }); }catch(_){}
+try{ window.addEventListener("hashchange",()=>{ const ga=hashGoogleApp(); if(ga) S.gfocus=ga; if(S.geo.slack&&integSub()==="slack") loadSlackInfo(); showView(currentView()); }); }catch(_){}
 // The assistant is a docked column: opening it narrows the app, closing it gives the width back. Its width is yours to set (drag the edge).
 // Iris is always the same width: a third of the window, never under 340px or over 640px, and never so wide that the app has less than 420px.
 const AW_MIN=340, AW_MAX=640, viewW=()=>document.documentElement.clientWidth, navW=()=>viewW()<=900? 68 : ($("#shell").classList.contains("collapsed")? 68 : 236);
@@ -2117,8 +2117,14 @@ function renderBell(){
   $("#bell").setAttribute("aria-label",n? "Notifications, "+n+" unread" : "Notifications");
   if(!$("#notifPanel").hidden) renderNotifPanel();
 }
+/* what happened to an alert's Slack message, as the server tells it (outbox.js). It is looked up each time, because a waiting message is posted later. */
+function slackLine(n){
+  const a=(S.geo.alerts||[]).find(x=>x.id===String(n.id).replace(/^(srv|geo):/,"")), s=(a&&a.slack)||{}, where=s.channel? ", "+s.channel : "", why=s.hint? " "+s.hint : "";
+  const t={sent:"Posted to Slack"+where,summarized:"Posted to Slack together with others"+where,queued:"Waiting for Slack"+(why? "."+why+" Sightline keeps trying." : ""),failed:"Not posted to Slack"+where+"."+why,not_configured:"Not posted to Slack. Slack is not set up yet."}[s.state];
+  return t? '<small class="nslack'+(s.state==="failed"||s.state==="not_configured"?" no":"")+'">'+esc(t)+'</small>' : "";
+}
 function notifItem(n,full){
-  return '<div class="nitem '+n.sev+(n.unread?" unread":"")+'" data-nid="'+esc(n.id)+'" tabindex="0" role="button"><span class="ndot" aria-hidden="true"></span><div class="nbody"><b>'+esc(n.title)+'</b><span>'+esc(n.body)+'</span><small>'+esc(ago(S.ref-n.ts))+(n.unread?", new":"")+'</small>'+
+  return '<div class="nitem '+n.sev+(n.unread?" unread":"")+'" data-nid="'+esc(n.id)+'" tabindex="0" role="button"><span class="ndot" aria-hidden="true"></span><div class="nbody"><b>'+esc(n.title)+'</b><span>'+esc(n.body)+'</span><small>'+esc(ago(S.ref-n.ts))+(n.unread?", new":"")+'</small>'+(full? slackLine(n) : "")+
     (full? '<div class="nact"><button class="ghost" data-nopen="'+esc(n.id)+'">View</button>'+(n.type==="spike"||n.type==="new"||(n.type&&n.type[0]==="g")?'<button class="ghost" data-nask="'+esc(n.id)+'">Explain</button>':"")+'<button class="ghost" data-ndel="'+esc(n.id)+'">Dismiss</button></div>' : '')+'</div></div>';
 }
 function renderNotifPanel(){
@@ -2329,7 +2335,7 @@ const routeItems=()=>(S.policy.geoRules||[]).concat(S.policy.meta.alertRulesShar
 function slackDetail(){
   const sl=S.geo.slack, ok=!!(sl&&sl.configured), can=canEditRules(), route=S.integ.route, def=ok? sl.channel : "", shared=!!S.policy.meta.alertRulesShared, roleBased=!!S.policy.meta.roleBased;
   const rows=[["Status",ok? "Connected" : "Not connected yet"]]; if(ok) rows.push(["Default channel",def]); rows.push(["Posts as","Sightline. It can only post messages: it cannot read channels, messages or people."]);
-  if(ok&&sl.sent!=null) rows.push(["Messages posted",fmtN(sl.sent)+(sl.failed? " ("+fmtN(sl.failed)+" did not go through)" : "")]); if(sl&&sl.lastError) rows.push(["Last problem",sl.lastErrorHint||sl.lastError]);
+  if(ok&&sl.sent!=null) rows.push(["Messages posted",fmtN(sl.sent)+(sl.failed? " ("+fmtN(sl.failed)+" did not go through)" : "")]); if(ok&&sl.waiting) rows.push(["Waiting to be posted",fmtN(sl.waiting)]); if(sl&&sl.lastError) rows.push(["Last problem",sl.lastErrorHint||sl.lastError]);
   const conn='<div class="card idcard"><h3>Connection</h3>'+integFacts(rows)+(can? '<div class="rbar"><button class="'+(ok?"ghost":"primary")+'" id="integSlackGuide" type="button">'+(ok? "Slack setup guide" : "Set up Slack")+'</button>'+(ok? '<button class="ghost" id="integSlackTest" type="button">Send a test message</button>' : "")+'</div>' : '<p class="hint">Only admins can set up or test Slack.</p>')+(S.geo.msg? '<p class="hint" id="geoMsg" role="status">'+esc(S.geo.msg)+'</p>' : "")+'</div>';
   const items=(S.policy.geoRules||[]).map(r=>({r,desc:describeGeo(r)})).concat(shared? S.rules.map(r=>({r,desc:describeRule(r)})) : []);
   const cur=r=>route[r.id]||{slack:r.slack===true,channel:r.channel||""}, dirty=routeDirty();
