@@ -4,9 +4,11 @@
  * same whatever it shows: a click opens it, a click on another row swaps it, a click on the same row closes it, news reaches it while it is open, a slow
  * answer about something else never does, and the list behind it is drawn again so the right row is marked.
  *
- *   const drawer = SightlineDrawer.create({ show({ title, sub, body, fresh }), hide() })      the few lines that touch the page. null = leave as it is;
- *                                                                                            fresh = a different item than before
- *   drawer.register(kind, card)     one card per kind of item. To add a kind, register it and call open from its rows; nothing else needs to change
+ *   const drawer = SightlineDrawer.create(view)     the few lines that touch the page:
+ *       show({ title, sub, body, fresh })           null = leave as it is; fresh = a different item than before
+ *       hide({ kind, key })                         what was open; its list is already drawn without the mark
+ *   drawer.register(kind, card)     one card per kind of item. To add a kind, register it and make its rows with the page's rowAttrs(kind, key):
+ *                                   that is all, clicks and keys on the rows already work
  *       content(key)                { title, sub, body } to show for this item, or null when it is no longer there
  *       gone                        the sentence shown then
  *       redraw()                    draws the list again
@@ -45,7 +47,7 @@ function create(view) {
   }
   function close() {
     if (kind === null) return;
-    const c = cards.get(kind); kind = key = null; view.hide(); c.redraw();
+    const c = cards.get(kind), was = { kind, key }; kind = key = null; c.redraw(); view.hide(was);
   }
   return {
     register: (k, c) => { cards.set(k, c); },

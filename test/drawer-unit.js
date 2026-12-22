@@ -4,7 +4,7 @@ let pass = 0, fail = 0; const ok = (n, c, x) => { console.log((c ? "PASS  " : "F
 // a pretend panel: remembers what it was told to show, and what happened in which order
 function setup(more) {
   const seen = { shown: null, open: false, log: [] }, data = { sam: "two errors", jo: "one error" };
-  const drawer = D.create({ show(x) { seen.log.push((x.fresh ? "open " : "update ") + x.body); seen.shown = Object.assign({}, seen.shown, Object.fromEntries(Object.entries(x).filter(([, v]) => v != null))); seen.open = true; }, hide() { seen.log.push("hide"); seen.open = false; } });
+  const drawer = D.create({ show(x) { seen.log.push((x.fresh ? "open " : "update ") + x.body); seen.shown = Object.assign({}, seen.shown, Object.fromEntries(Object.entries(x).filter(([, v]) => v != null))); seen.open = true; }, hide(was) { seen.log.push("hide"); seen.open = false; seen.was = was; } });
   drawer.register("person", Object.assign({ content: k => data[k] ? { title: k + "@example.com", sub: "person", body: data[k] } : null, gone: "no longer here", redraw() { seen.log.push("list"); drawer.refresh("person"); } }, more));
   drawer.register("app", { content: k => ({ title: k, sub: "", body: "about " + k }), redraw() { seen.log.push("apps"); } });
   return { drawer, seen, data };
@@ -15,7 +15,8 @@ console.log("--- opening, swapping, closing ---");
   drawer.open("person", "sam"); ok("open shows the item and draws its list again, so its row is marked", seen.open && seen.shown.title === "sam@example.com" && seen.shown.body === "two errors" && seen.log.includes("list"), seen);
   ok("it knows what is open: anything, this kind, this item", drawer.isOpen() && drawer.isOpen("person") && drawer.isOpen("person", "sam") && !drawer.isOpen("person", "jo") && !drawer.isOpen("app"));
   drawer.open("person", "jo"); ok("another item swaps it, without closing", seen.open && seen.shown.title === "jo@example.com" && !seen.log.includes("hide") && drawer.isOpen("person", "jo"));
-  seen.log.length = 0; drawer.open("person", "jo"); ok("the same item again closes it, and the list is drawn after that, so the mark goes", !seen.open && !drawer.isOpen() && seen.log.join() === "hide,list", seen.log); }
+  seen.log.length = 0; drawer.open("person", "jo"); ok("the same item again closes it, and the list is drawn without the mark", !seen.open && !drawer.isOpen() && seen.log.join() === "list,hide", seen.log);
+  ok("... and the page is told what was open, once the list is there, so it can go back to that row", JSON.stringify(seen.was) === '{"kind":"person","key":"jo"}', seen.was); }
 { const { drawer, seen } = setup(); drawer.close(); ok("closing when nothing is open does nothing", seen.log.length === 0);
   drawer.open("person", "sam"); seen.log.length = 0; drawer.open("app", "Box"); ok("an item of another kind swaps it, and both lists are drawn: one loses its mark, one gets it", drawer.isOpen("app", "Box") && !drawer.isOpen("person") && seen.log.includes("list") && seen.log.includes("apps"), seen.log); }
 { const { drawer, seen } = setup(); drawer.show("app", "Box", { drawn: true }); ok("a list that is being drawn right now can open an item without being drawn twice", seen.open && !seen.log.includes("apps"));
@@ -40,6 +41,7 @@ console.log("\n--- one place for the panel ---");
   ok("what is open is known in one place only (no S.idKind / S.idKey in the page)", !/idKind|idKey/.test(page));
   ok("only the panel's own few lines touch what is in it: everything else changes what is known, then calls refresh", (page.match(/#idBody/g) || []).length === 1 && (page.match(/#idTitle/g) || []).length === 1);
   ok("one click listener on the panel, not one per kind", (page.match(/\$\("#itemDrawer"\)\.addEventListener\("click"/g) || []).length === 1);
+  ok("every list makes its rows the same way, and one listener opens them all (mouse and keyboard)", (page.match(/class="urow/g) || []).length === 1 && (page.match(/drawer\.open\(/g) || []).length === 2 && !/data-(?:gk|dk|secspray|seccomp|u)=/.test(page), [page.match(/class="urow/g), page.match(/drawer\.open\(/g)]);
   for (const k of ["user", "app", "device", "spray", "compromise"]) ok("'" + k + "' is registered", page.includes('drawer.register("' + k + '"'));
   ok("drawer-core.js has no page, network or storage of its own", !/\bS\.|\bdocument\.|\bwindow\.|fetch\(|localStorage/.test(file)); }
 

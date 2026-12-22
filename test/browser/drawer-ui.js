@@ -48,12 +48,12 @@ const TESTS = {
     await row(page, "Calendly").click(); await settle(page); ok("another app swaps it", (await panel(page)).title === "Calendly" && /Calendly/.test((await marked(page)).join()));
     await page.click("#idBody [data-gapprove]"); ok("'Approve this app' opens the review window", await page.locator(".modal").count() === 1); await page.click(".modal #aCancel");
     await row(page, "Calendly").click(); await settle(page); ok("the same app closes it", await panel(page) === null && (await marked(page)).length === 0);
-    await page.evaluate(k => { location.hash = "#/google/" + encodeURIComponent(k); }, await row(page, "PDF Tool").getAttribute("data-gk")); await t.refresh();
+    await page.evaluate(k => { location.hash = "#/google/" + encodeURIComponent(k); }, await row(page, "PDF Tool").getAttribute("data-key")); await t.refresh();
     ok("a link to one app (from an alert or Slack) opens it", (await panel(page) || {}).title === "PDF Tool" && (await marked(page)).length === 1, await panel(page));
     ok("no errors in the page", t.errors.length === 0, t.errors); await t.close();
   },
   async "one device"() {
-    const t = await open({ world: Object.assign(world(), { deviceDelay: q => /1$|sam/.test(q) ? 700 : 0 }), view: "devices" }), { page } = t; await page.waitForSelector("tr.urow[data-dk]");
+    const t = await open({ world: Object.assign(world(), { deviceDelay: q => /1$|sam/.test(q) ? 700 : 0 }), view: "devices" }), { page } = t; await page.waitForSelector("#devicesView tr.urow");
     await row(page, "sam-mbp").click(); let p = await panel(page); ok("a click on a device opens the panel and says it is loading", p && p.title === "sam-mbp" && p.sub === "Device health" && /Loading/.test(p.body), p);
     await row(page, "jo-mbp").click(); await page.waitForTimeout(1000); p = await panel(page);
     ok("a slow answer about one device never lands in another one's panel", p.title === "jo-mbp" && /SER-2/.test(p.body) && !/SER-1/.test(p.body), p);
@@ -65,7 +65,7 @@ const TESTS = {
   },
   async "two devices with the same name"() {
     const w = world(); w.devices = [device("macbook-pro", "SER-A"), device("macbook-pro", "SER-B"), device("", "SER-C")];
-    const t = await open({ world: w, view: "devices" }), { page } = t; await page.waitForSelector("tr.urow[data-dk]");
+    const t = await open({ world: w, view: "devices" }), { page } = t; await page.waitForSelector("#devicesView tr.urow");
     const serials = () => page.evaluate(() => [...document.querySelectorAll("#devicesView tr.urow.open")].map(r => r.cells[1].textContent.trim()).join());
     await row(page, "SER-B").click(); await settle(page); let p = await panel(page); ok("a click opens the one that was clicked, and only its row is marked", p.title === "macbook-pro" && /SER-B/.test(p.body) && await serials() === "SER-B", [p, await serials()]);
     await row(page, "SER-A").click(); await settle(page); p = await panel(page); ok("a click on its namesake swaps to that one, instead of closing", p && /SER-A/.test(p.body) && await serials() === "SER-A", [p, await serials()]);
@@ -74,7 +74,7 @@ const TESTS = {
     ok("no errors in the page", t.errors.length === 0, t.errors); await t.close();
   },
   async "one security finding"() {
-    const t = await open({ world: world(), width: 2200 }), { page } = t; await page.click("#secRescan"); await page.waitForSelector("[data-secspray]");
+    const t = await open({ world: world(), width: 2200 }), { page } = t; await page.click("#secRescan"); await page.waitForSelector("#secCard tr.urow");
     await row(page, "203.0.113.5").click(); let p = await panel(page); ok("a click on an address opens the panel: where from, how many accounts", p && p.title === "203.0.113.5" && p.sub === "Possible password spray" && /Oslo, Norway/.test(p.body) && JSON.stringify(await marked(page)) === '["203.0.113.5"]', p);
     await row(page, "jo@example.com").click(); p = await panel(page); ok("a flagged account swaps it, and only that row is marked", p.title === "jo@example.com" && p.sub === "Possible account compromise" && JSON.stringify(await marked(page)) === '["jo@example.com"]', p);
     await row(page, "jo@example.com").click(); ok("the same row closes it", await panel(page) === null && (await marked(page)).length === 0);
@@ -91,7 +91,7 @@ const TESTS = {
     await row(page, "sam@").click(); await settle(page); w.events = []; await t.refresh(); p = await panel(page); ok("a list that goes from people to nobody does not leave the old errors in the panel", p && !/licenses/.test(p.body), p);
     ok("no errors in the page (people)", t.errors.length === 0, t.errors); await t.close();
 
-    const s = await open({ world: world(), width: 2200 }), sp = s.page; await sp.click("#secRescan"); await sp.waitForSelector("[data-secspray]");
+    const s = await open({ world: world(), width: 2200 }), sp = s.page; await sp.click("#secRescan"); await sp.waitForSelector("#secCard tr.urow");
     const again = async () => { await sp.locator("#secRescan").dispatchEvent("click");       /* the panel can cover the button: this is a scan that was already on its way */ await sp.waitForTimeout(300); };
     await row(sp, "203.0.113.5").click(); s.w.spray = s.w.spray.slice().reverse(); await again(); p = await panel(sp);
     ok("a new security scan in another order: the panel and the marked row are still about the same address", p.title === "203.0.113.5" && JSON.stringify(await marked(sp)) === '["203.0.113.5"]', [p.title, await marked(sp)]);
@@ -118,6 +118,27 @@ const TESTS = {
     // two people with the same error: the second is opened while the explanation is still on its way for the first
     w.events.push(fail(2, "kim@example.com", "Figma", "Token expired")); await t.refresh(); await row(page, "ali@").click(); await settle(page); await row(page, "kim@").click(); await settle(page); waiting["Token expired"](); await settle(page);
     ok("someone else with the same error gets the explanation too, as soon as it is there", /About: Token/.test(await said("Token expired")), await said("Token expired"));
+    ok("no errors in the page", t.errors.length === 0, t.errors); await t.close();
+  },
+  async "by keyboard"() {
+    // where the focus is: in the panel, or on which row
+    const at = page => page.evaluate(() => { const a = document.activeElement; return a.closest("#itemDrawer") ? "panel" : a.matches("tr.urow") ? a.cells[0].textContent.trim() : a.id || a.tagName; });
+    const lists = [["people", "#userTbl tr.urow", "sam@example.com", "jo@example.com"], ["google", "#gTbl tr.urow", "PDF Tool", "Calendly"], ["devices", "#devicesView tr.urow", "sam-mbp", "jo-mbp"], ["overview", "#secCard tr.urow", "203.0.113.5", "jo@example.com"]];
+    await Promise.all(lists.map(async ([view, sel, one, two]) => {
+      const t = await open({ world: world(), view }), { page } = t; if (view === "overview") await page.click("#secRescan"); await page.waitForSelector(sel); const name = view === "overview" ? "security" : view;
+      await row(page, one).focus(); await page.keyboard.press("Enter"); await settle(page); const p = await panel(page); ok(name + ": Enter on a row opens the panel, and you are in it", p && p.title === one && await at(page) === "panel", [p && p.title, await at(page)]);
+      await page.keyboard.press("Tab"); ok(name + ": ... Tab goes to its first button", await page.evaluate(() => document.activeElement.closest("#itemDrawer") && document.activeElement.tagName === "BUTTON"), await at(page));
+      await page.keyboard.press("Escape"); await settle(page); ok(name + ": Escape closes it and puts you back on that row", await panel(page) === null && (await at(page)).startsWith(one), await at(page));
+      await row(page, two).focus(); await page.keyboard.press("Space"); await settle(page); ok(name + ": the space bar opens a row too", (await panel(page) || {}).title === two, await panel(page));
+      await page.click("#idClose"); ok(name + ": the X puts you back on the row as well", (await at(page)).startsWith(two), await at(page));
+      ok("no errors in the page (" + name + ")", t.errors.length === 0, t.errors); await t.close(); }));
+    const t = await open({ world: world(), view: "people" }), { page } = t; await page.waitForSelector("#userTbl tr.urow");
+    await row(page, "sam@").click({ position: { x: 20, y: 10 } }); await page.locator("#idBody [data-askerr]").first().click(); await page.waitForTimeout(400); await page.locator("#idBody [data-knownerr]").first().click(); await page.waitForSelector(".modal");
+    const state = () => page.evaluate(() => [document.querySelector(".modal") && "window", document.querySelector("#itemDrawer").classList.contains("open") && "panel", document.querySelector("#assistant").classList.contains("open") && "iris"].filter(Boolean).join(" "));
+    const steps = [await state()]; for (let i = 0; i < 3; i++) { await page.keyboard.press("Escape"); await settle(page); steps.push(await state()); }
+    ok("Escape closes one thing at a time: the window, then the panel, then Iris", JSON.stringify(steps) === '["window panel iris","panel iris","iris",""]', steps);
+    await row(page, "sam@").click({ position: { x: 20, y: 10 } }); await page.click("#bell"); await page.keyboard.press("Escape"); ok("... and the bell's list before the panel", await page.locator("#notifPanel").isHidden() && await panel(page) !== null);
+    await page.fill("#usearch", ""); await page.focus("#hsearch"); await page.keyboard.press("Escape"); ok("closing the panel does not take you out of a box you are typing in", await panel(page) === null && await at(page) === "hsearch", await at(page));
     ok("no errors in the page", t.errors.length === 0, t.errors); await t.close();
   },
   async "Iris next to it"() {
