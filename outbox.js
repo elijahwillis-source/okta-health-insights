@@ -9,6 +9,8 @@
  *
  * Everything that waits is in the saved list itself, not in a queue beside it, so a restart forgets nothing. A message that may or may not have arrived
  * is sent again: twice is better than never. High alerts go before the others and have a limit per minute of their own, so noise never hides one.
+ *
+ * When a channel does not work (renamed, archived), the default channel is told so, at most once an hour, without names or details.
  */
 const { createStore } = require("./store");
 const SEC = 1000, MIN = 60 * SEC, HR = 60 * MIN;
@@ -16,7 +18,7 @@ const KEEP = 1000, FEED = 200;
 const GAP = 1100;                                        // between two messages in one channel: Slack takes about one a second
 const DOWN = [5 * SEC, 15 * SEC, MIN, 5 * MIN];          // Slack is away: how long until the next try, after the first, second... failure
 const UNSURE = [MIN, 10 * MIN, HR, 2 * HR];              // no answer in time: each try may be a double, so these are far apart
-const GIVE_UP = 6 * HR, LATE = 10 * MIN;
+const GIVE_UP = 6 * HR, LATE = 10 * MIN, TELL_AGAIN = HR;
 const nth = (list, n) => list[Math.min(n, list.length) - 1];
 const byNewest = (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt);
 
@@ -54,9 +56,10 @@ function createOutbox({ dir, log, slack, record, clock = realClock }) {
   }
 
   /* ---- sending. Every channel has its own lane: one message at a time, and a lane that must wait holds up nobody else. */
-  const lanes = new Map(), flying = new Set(), air = new Set(), counts = { failed: 0, summarized: 0 };
+  const home = laneOf(slack.channel);                   // the default channel
+  const lanes = new Map(), told = new Map(), flying = new Set(), air = new Set(), counts = { failed: 0, summarized: 0 };
   let posted = [], cancelWake = null, closing = false;
-  const lane = key => { let l = lanes.get(key); if (!l) lanes.set(key, l = { busy: false, readyAt: 0, down: 0 }); return l; };
+  const lane = key => { let l = lanes.get(key); if (!l) lanes.set(key, l = { key, busy: false, readyAt: 0, down: 0 }); return l; };
   const isWaiting = a => a.slack.state === "queued" && !flying.has(a);
 
   // look at what waits, start what can go now, and wake up again when the next one can
@@ -69,48 +72,71 @@ function createOutbox({ dir, log, slack, record, clock = realClock }) {
       const a = alerts[i]; if (!isWaiting(a)) continue; at(born(a) + GIVE_UP);
       const key = laneOf(a.slack.channel || slack.channel); if (!byLane.has(key)) byLane.set(key, []); byLane.get(key).push(a);
     }
+    const owed = new Map();                              // alerts whose own channel did not work and that the default channel has not heard of, by channel
+    for (const a of alerts) {
+      if (!a.slack.tell) continue; const key = laneOf(a.slack.channel), from = told.get(key) || 0;
+      if (from > t) at(from); else if (owed.has(key)) owed.get(key).push(a); else owed.set(key, [a]);
+    }
+    if (owed.size && !byLane.has(home)) byLane.set(home, []);
     for (const [key, list] of byLane) {
       const l = lane(key); if (l.busy) continue;         // it looks again when its answer is in
       if (l.readyAt > t) { at(l.readyAt); continue; }
-      const batch = choose(list, t); if (batch) send(l, batch, t); else for (const a of list) at(a.slack.bundle || a.slack.nextAt || t);
+      const job = choose(list, t, key === home ? [...owed.values()][0] : null); if (job) send(l, job, t); else for (const a of list) at(a.slack.bundle || a.slack.nextAt || t);
     }
     if (wake < Infinity) cancelWake = clock.after(Math.max(0, wake - t), pump);
   }
 
-  // the next message of a lane: one alert, or several that go in one message together
-  function choose(list, t) {
+  // the next message of a lane: one alert, several that go in one message together, or the notice about another channel (owed)
+  function choose(list, t, owed) {
     posted = posted.filter(x => t - x.t < MIN);
     const room = high => posted.filter(x => x.high === high).length < slack.limits.perMinute;          // what is on its way counts too
-    for (const a of list.filter(isHigh).concat(list.filter(a => !isHigh(a)))) {
-      if (a.slack.bundle || (a.slack.nextAt || 0) > t) continue;
-      if (room(isHigh(a))) return [a];
-      const open = list.find(x => x.slack.bundle && !x.slack.unsure);                     // too many this minute: from here on they go in one message, a little later
-      a.slack = { ...a.slack, bundle: open ? open.slack.bundle : t + slack.limits.summaryMs }; store.save();
-    }
-    const due = list.filter(a => a.slack.bundle && a.slack.bundle <= t); return due.length ? due : null;
+    const one = high => {
+      for (const a of list) {
+        if (isHigh(a) !== high || a.slack.bundle || (a.slack.nextAt || 0) > t) continue;
+        if (room(high)) return { what: "alert", batch: [a] };
+        const open = list.find(x => x.slack.bundle && !x.slack.unsure);                   // too many this minute: from here on they go in one message, a little later
+        a.slack = { ...a.slack, bundle: open ? open.slack.bundle : t + slack.limits.summaryMs }; store.save();
+      }
+      return null;
+    };
+    const job = one(true) || (owed ? { what: "notice", batch: owed } : one(false)); if (job) return job;
+    const due = list.filter(a => a.slack.bundle && a.slack.bundle <= t); return due.length ? { what: due.length > 1 ? "several" : "alert", batch: due } : null;
   }
 
-  function send(l, batch, t) {
-    const one = batch.length === 1, first = batch[0], late = t - Math.min(...batch.map(born)) > LATE, place = { t, high: isHigh(first) };
-    l.busy = true; if (one) posted.push(place); for (const a of batch) flying.add(a);
-    const p = Promise.resolve().then(() => slack.post({ channel: first.slack.channel, ...(one ? slack.message(first, late) : slack.bundle(batch, late)) }))
-      .catch(e => ({ ok: false, why: "refused", error: "message_error: " + e.message })).then(r => {
-        l.busy = false; for (const a of batch) flying.delete(a); if (r.ok || r.why === "unsure") place.t = clock.now(); else posted = posted.filter(x => x !== place);          // only what reached the channel counts
-        answered(l, batch, r, clock.now()); store.saveNow(); pump();
-      });
+  function write(what, batch, late) {
+    const a = batch[0]; if (what === "notice") return slack.notice(a.slack.channel, batch.length, told.has(laneOf(a.slack.channel)), a.slack.error);      // no channel: the default one
+    return { channel: a.slack.channel, ...(what === "alert" ? slack.message(a, late) : slack.bundle(batch, late)) };
+  }
+  function send(l, { what, batch }, t) {
+    const place = { t, high: isHigh(batch[0]) }, late = t - Math.min(...batch.map(born)) > LATE;
+    l.busy = true; if (what === "alert") posted.push(place); for (const a of batch) flying.add(a);
+    const p = Promise.resolve().then(() => slack.post(write(what, batch, late))).catch(e => ({ ok: false, why: "refused", error: "message_error: " + e.message })).then(r => {
+      l.busy = false; for (const a of batch) flying.delete(a);
+      if (r.ok || r.why === "unsure") place.t = clock.now(); else posted = posted.filter(x => x !== place);          // only what may have reached the channel counts
+      answered(l, what, batch, r, clock.now()); store.saveNow(); pump();
+    });
     air.add(p); p.then(() => air.delete(p));
   }
 
-  function answered(l, batch, r, t) {
-    const one = batch.length === 1, wait = patch => { for (const a of batch) a.slack = { ...a.slack, error: r.error, hint: slack.hint(r.error), ...patch(a) }; };
-    l.readyAt = t + GAP;
-    if (r.ok) {
-      if (l.down) { l.down = 0; log("Slack: posting works again."); } if (!one) counts.summarized += batch.length;
-      for (const a of batch) a.slack = { state: one ? "sent" : "summarized", channel: a.slack.channel, at: new Date(t).toISOString() };
-    } else if (r.why === "busy") { l.readyAt = t + r.retryAfter * SEC; wait(() => ({})); }
-    else if (r.why === "unsure") wait(a => { const unsure = (a.slack.unsure || 0) + 1, next = t + nth(UNSURE, unsure); return { unsure, ...(a.slack.bundle ? { bundle: next } : { nextAt: next }) }; });
-    else if (r.why === "down") { if (!l.down++) log("Slack: a message could not be delivered (" + r.error + "); trying again until it can."); l.readyAt = t + nth(DOWN, l.down); wait(() => ({})); }
-    else for (const a of batch) failed(a, r.error, slack.hint(r.error));
+  function answered(l, what, batch, r, t) {
+    l.readyAt = t + (r.why === "busy" ? r.retryAfter * SEC : GAP);
+    if (r.why === "down") { if (!l.down++) log("Slack: a message could not be delivered (" + r.error + "); trying again until it can."); l.readyAt = t + nth(DOWN, l.down); }
+    else if (r.ok && l.down) { l.down = 0; log("Slack: posting works again."); }
+    const again = r.why === "busy" || r.why === "down" || r.why === "unsure";
+    if (what === "notice") {
+      if (again && r.why !== "unsure") return;           // still owed: the lane tries again
+      told.set(laneOf(batch[0].slack.channel), t + (again ? nth(UNSURE, 2) : TELL_AGAIN)); if (!again) for (const a of batch) { const { tell, ...rest } = a.slack; a.slack = rest; }
+      return;
+    }
+    if (r.ok && what === "several") counts.summarized += batch.length;
+    for (const a of batch) {
+      if (r.ok) a.slack = { state: what === "alert" ? "sent" : "summarized", channel: a.slack.channel, at: new Date(t).toISOString() };
+      else if (!again) { failed(a, r.error, slack.hint(r.error)); if (r.why === "channel" && l.key !== home) a.slack.tell = true; }
+      else {
+        a.slack = { ...a.slack, error: r.error, hint: slack.hint(r.error) };
+        if (r.why === "unsure") { a.slack.unsure = (a.slack.unsure || 0) + 1; a.slack[a.slack.bundle ? "bundle" : "nextAt"] = t + nth(UNSURE, a.slack.unsure); }
+      }
+    }
   }
 
   function failed(a, error, hint) {

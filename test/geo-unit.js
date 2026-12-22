@@ -146,7 +146,7 @@ ok("the manifest description fits Slack's 140-character limit", MANIFEST.display
 
   // what an answer means decides whether the outbox tries again (test/outbox-unit.js)
   const why = async reply => { s = mk([reply]); return (await s.post({ text: "x" })).why; };
-  ok("answers that will not change are told apart from the ones worth another try", await why({ json: { ok: false, error: "is_archived" } }) === "refused" && await why({ json: { ok: false, error: "invalid_auth" } }) === "refused"
+  ok("answers that will not change are told apart from the ones worth another try", await why({ json: { ok: false, error: "is_archived" } }) === "channel" && await why({ json: { ok: false, error: "invalid_auth" } }) === "refused"
     && await why({ status: 503, json: {} }) === "down" && await why({ json: { ok: false, error: "internal_error" } }) === "down" && await why({ status: 429, json: {} }) === "busy" && await why({ json: { ok: false, error: "ratelimited" } }) === "busy");
   calls.length = 0; s = mk([{ json: { ok: true, ts: "3" } }]); await s.post({ channel: "#special", text: "x" }); await s.post({ text: "y" });
   ok("a rule's own channel is used when it has one", calls[0].body.channel === "#special" && calls[1].body.channel === "#a");

@@ -33,9 +33,11 @@ const HINTS = {
 };
 /* What an answer means for the message, so that nobody else needs to know Slack's codes:
  *   busy    slow down for retryAfter seconds          down     Slack is unreachable or broken for a moment
- *   unsure  no answer in time: it may have arrived    refused  Slack will not take it, however often it is asked */
+ *   unsure  no answer in time: it may have arrived    refused  Slack will not take it, however often it is asked
+ *   channel the same, because nobody can post in that channel (it was renamed, archived, or Sightline is not in it) */
 const BROKEN = /^(network_error|http_5\d\d|internal_error|fatal_error|service_unavailable|request_timeout)$/;
-const meaning = error => /^rate_?limited$/.test(error) ? "busy" : error === "timeout" ? "unsure" : BROKEN.test(error) ? "down" : "refused";
+const NO_CHANNEL = /^(channel_not_found|not_in_channel|is_archived|restricted_action\w*)$/;
+const meaning = error => /^rate_?limited$/.test(error) ? "busy" : error === "timeout" ? "unsure" : BROKEN.test(error) ? "down" : NO_CHANNEL.test(error) ? "channel" : "refused";
 const ANSWER_MS = 30000;      // Slack nearly always answers within a second. Giving up early would post a message twice, so this is generous.
 
 function createSlack({ env, log, fetchFn }) {
@@ -106,12 +108,17 @@ function createSlack({ env, log, fetchFn }) {
     if (late) foot.push("*Sent late.* The first of these was raised " + when(oldest.createdAt) + "."); if (publicUrl) foot.push("<" + publicUrl + "/#/alerts|Open Sightline> to see them all");
     return { text: "Sightline: " + what + " (" + mx(all[0].name, 100) + (all.length > 1 ? " and others" : "") + ")", blocks: [{ type: "section", text: { type: "mrkdwn", text: "*" + what + "*, not posted one by one to keep this channel readable:\n" + lines.join("\n") } }].concat(foot.length ? [{ type: "context", elements: [{ type: "mrkdwn", text: foot.join("  \u00b7  ") }] }] : []) };
   }
+  // tells the default channel that alerts for another channel did not arrive. More people may read this one, so it says where and why, never who or what.
+  function notice(to, n, again, error) {
+    const name = /^(#|[CGD][A-Z0-9]{8,}$)/.test(to) ? to : "#" + to, what = (n > 1 ? n + (again ? " more" : "") + " alerts" : again ? "Another alert" : "An alert") + " could not be posted in " + mx(name, 80);
+    return { text: what, blocks: [{ type: "section", text: { type: "mrkdwn", text: "*" + what + ".* " + mx(HINTS[error] || "Slack answered: " + error, 200) + (publicUrl ? "\n<" + publicUrl + "/#/alerts|Open Sightline> to see " + (n > 1 ? "them." : "it.") : "\nOpen Sightline to see " + (n > 1 ? "them." : "it.")) } }] };
+  }
   const info = () => ({ configured, channel: configured ? channel : "", tokenSet: !!token, channelSet: !!channel, maxPerMinute: cap, showIp,
     sent: stats.sent, lastOkAt: stats.lastOkAt, lastError: stats.lastError, lastErrorAt: stats.lastErrorAt,
     lastErrorHint: stats.lastError ? (HINTS[stats.lastError] || "Slack answered: " + stats.lastError) : null });
   return {
     configured, channel, limits: { perMinute: cap, summaryMs }, info, manifest: () => JSON.parse(JSON.stringify(MANIFEST)), hint: code => HINTS[code] || (code ? "Slack answered: " + code : ""),
-    alertMessage, message, bundle, post,
+    alertMessage, message, bundle, notice, post,
     // a message so an admin can check the setup end to end. Someone is waiting for the answer, so it is not put in the outbox; only a "slow down" and a missing network are tried again, briefly.
     async sendTest(who) {
       const m = { text: "Sightline test message from " + mx(who, 80) + ". If you can read this, Slack alerts are working.", blocks: [{ type: "section", text: { type: "mrkdwn", text: "*Sightline test message*\nSent by " + mx(who, 80) + ". If you can read this, Slack alerts are working." } }] };

@@ -180,6 +180,24 @@ const soon = async (cond, ms = 3000) => { const t = Date.now(); while (!cond() &
     ok("the short text (the notification) names the most serious one", /Serious thing/.test(v.posts.find(p => /more alerts/.test(p.text)).text));
   }
 
+  console.log("--- a channel that does not work ---");
+  {
+    const broken = (error, b) => /^#security$/i.test(b.channel) ? no(error) : OK, notices = w => w.posts.filter(p => p.channel === "#it" && /could not be posted/.test(p.text));
+    const w = world({ answer: b => broken("channel_not_found", b) }), a = w.place({ severity: "bad", ruleName: "Break-in", slack: w.to("#security") }); w.box.raise([a]); await w.run(10 * SEC); const all = JSON.stringify(notices(w));
+    ok("the default channel is told that an alert could not be posted, where, and why", notices(w).length === 1 && /An alert could not be posted in #security/.test(notices(w)[0].text) && /was not found/.test(all) && /Open Sightline/.test(all));
+    ok("... without names or details, because more people may read that channel", !/ann@|Oslo|Norway|192\.0\.2|Break-in|Failed sign-ins/.test(all));
+    ok("... and the alert itself still says it was not posted", w.state(a.id).state === "failed" && w.state(a.id).error === "channel_not_found");
+    w.box.raise([1, 2, 3].map(() => w.alert({ slack: w.to("#Security") }))); await w.run(10 * MIN); ok("more alerts for that channel do not each make a notice", notices(w).length === 1);
+    await w.run(HR); const n = notices(w); ok("... they are counted in the next one, an hour later", n.length === 2 && /3 more alerts could not be posted in #security/i.test(n[1].text) && n[1].at - n[0].at >= HR, n.map(p => p.text).join(" | "));
+    await w.run(5 * HR); ok("... and then it is quiet, until another alert fails", notices(w).length === 2);
+    for (const e of ["not_in_channel", "is_archived"]) { const v = world({ answer: b => broken(e, b) }); v.box.raise([v.alert({ slack: v.to("#security") })]); await v.run(10 * SEC); ok("the same for '" + e + "'", notices(v).length === 1); }
+    const d = world({ answer: () => no("channel_not_found") }); d.box.raise([d.alert(), d.alert({ slack: d.to("it") })]); await d.run(2 * HR); ok("when the default channel itself does not work, nothing goes round in circles", d.calls.length === 2);
+    const t = world({ answer: b => broken("invalid_auth", b) }); t.box.raise([t.alert({ slack: t.to("#security") })]); await t.run(HR); ok("a refusal that is not about the channel makes no notice about the channel", notices(t).length === 0);
+    let away = true; const x = world({ answer: b => b.channel === "#security" ? no("is_archived") : away ? DOWN : OK }); x.box.raise([x.alert({ slack: x.to("#security") })]); await x.run(MIN); await x.box.close(1);
+    const x2 = world({ dir: x.dir, clock: x.clock }); await x2.run(MIN); ok("a notice that could not be sent yet is kept too, also through a restart", notices(x2).length === 1 && x.posts.length === 0);
+    await x2.box.close(1); const y = world({ dir: x.dir, clock: x.clock }); await y.run(2 * HR); ok("... and is not repeated after the next one", y.calls.length === 0);
+  }
+
   console.log("--- the disk refuses for a moment ---");
   {
     const dir = tmp(), logs = [], tmpFile = path.join(dir, "x.json." + process.pid + ".tmp"); let n = 1;
