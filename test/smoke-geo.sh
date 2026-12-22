@@ -43,10 +43,13 @@ RULES='[{"id":"r-ru","name":"Invalid passwords from watched regions","kind":"inv
 {"id":"r-out","name":"Sign-ins from outside our regions","kind":"signin","mode":"outside","places":["United States","Canada","United Kingdom"],"count":1,"severity":"warn","slack":false,"cooldownMinutes":0},
 {"id":"r-ir","name":"Repeated invalid passwords from Iran","kind":"invalid_password","mode":"in","places":["Iran"],"count":3,"windowMinutes":30,"per":"person","severity":"bad","slack":true,"cooldownMinutes":60}]'
 put() { curl -s -X PUT -H "$J" -H "$NAME" -d "{\"baseVersion\":$2,\"rules\":$3,\"why\":\"$4\"}" $1/api/policy/geo-rules; }
-check "a change without a reason is refused"                     'Say why' "$(curl -s -X PUT -H "$J" -H "$NAME" -d "{\"baseVersion\":$V,\"rules\":$RULES}" $UA/api/policy/geo-rules)"
+# bodies are built outside "$(...)": bash 3.2 (macOS) brace-expands a "{...,...}" written inside it and splits the JSON in two
+B="{\"baseVersion\":$V,\"rules\":$RULES}"
+check "a change without a reason is refused"                     'Say why' "$(curl -s -X PUT -H "$J" -H "$NAME" -d "$B" $UA/api/policy/geo-rules)"
 check "a rule with no places is refused"                         'at least one place' "$(put $UA $V '[{"name":"x","kind":"signin","places":[]}]' 'Testing the checks here')"
 check "a rule with an unknown kind is refused"                   'Choose what to watch' "$(put $UA $V '[{"name":"x","kind":"everything","places":["Russia"]}]' 'Testing the checks here')"
-check "a stale version is refused (409), so two admins cannot overwrite each other" 409 "$(curl -s -o /dev/null -w '%{http_code}' -X PUT -H "$J" -H "$NAME" -d "{\"baseVersion\":$((V+5)),\"rules\":$RULES,\"why\":\"Regions the security team watches\"}" $UA/api/policy/geo-rules)"
+B="{\"baseVersion\":$((V+5)),\"rules\":$RULES,\"why\":\"Regions the security team watches\"}"
+check "a stale version is refused (409), so two admins cannot overwrite each other" 409 "$(curl -s -o /dev/null -w '%{http_code}' -X PUT -H "$J" -H "$NAME" -d "$B" $UA/api/policy/geo-rules)"
 C=$(put $UA $V "$RULES" 'Regions the security team watches')
 check "three rules are saved"                                    '"count":3' "$C"
 check "places are understood: 'RU' is saved as Russia"           '"country":"Russia"' "$C"

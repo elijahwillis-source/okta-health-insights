@@ -51,7 +51,7 @@ bash test/smoke-alerts.sh | tail -1                # shared alerts on the server
 bash test/smoke-geo.sh | tail -1                   # location alerts and Slack end to end; takes 2 to 5 minutes, so run it detached if your tool has a time limit
 node test/browser/alerts-ui.js | tail -1           # what the page says about each alert's Slack message, and room for every kind of alert; the page alone, about 5 seconds
 node test/browser/drawer-ui.js | tail -1           # the slide-out panel in a real browser: the page alone with made-up answers (page-alone.js), no servers or ports, about 10 seconds
-# baseline on the current main: 97 (and 1 known FAIL), 149, 68, 32, 26, 11 passed; google-load prints PASS lines (34, no FAIL); geo-unit 70; smoke-geo 76; alerts-unit 47; outbox-unit 88; alerts-ui 19; security-unit 32; iris-unit 87; okta-unit 39; view-unit 35; drawer-unit 30; smoke-alerts 36; osctrl-unit 59; browser (run-geo-ui.sh) 108, drawer-ui 104
+# baseline on the current main: 98, 149, 68, 32, 26, 11 passed; google-load prints PASS lines (34, no FAIL); geo-unit 70; smoke-geo 76; alerts-unit 47; outbox-unit 88; alerts-ui 19; security-unit 32; iris-unit 87; okta-unit 39; view-unit 35; drawer-unit 30; smoke-alerts 36; osctrl-unit 59; browser (run-geo-ui.sh) 108, drawer-ui 104
 # the suites share fixed ports (4010 and others), so run them one after another, never at the same time
 
 # syntax check, including the page's inline script

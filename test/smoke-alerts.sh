@@ -37,7 +37,9 @@ EF=$(mkf ""); RULES='[
 {"id":"r-sup","name":"Hidden errors","type":"spike","enabled":true,"filter":'"$(mkf SUPPRESSME)"',"n":2,"by":"total","windowMin":60,"cooldownMin":5,"slack":false}]'
 put() { curl -s -b $J/admin -X PUT -H "$H" -d "{\"baseVersion\":$1,\"rules\":$2,\"why\":\"$3\"}" $U/api/policy/alert-rules; }
 check "a Slack channel that does not look like one is refused"       'does not look right' "$(put $V '[{"id":"x","name":"x","type":"spike","slack":true,"channel":"not a channel!"}]' 'Testing the channel check here')"
-check "a regular user cannot share alerts (403)"                      403 "$(code -b $J/user -X PUT -H "$H" -d "{\"baseVersion\":$V,\"rules\":$RULES,\"why\":\"Trying as a user\"}" $U/api/policy/alert-rules)"
+# the body is built outside "$(...)": bash 3.2 (macOS) brace-expands a "{...,...}" written inside it and splits the JSON in two
+B="{\"baseVersion\":$V,\"rules\":$RULES,\"why\":\"Trying as a user\"}"
+check "a regular user cannot share alerts (403)"                      403 "$(code -b $J/user -X PUT -H "$H" -d "$B" $U/api/policy/alert-rules)"
 P=$(put $V "$RULES" 'Shared alerts for the team'); check "an admin shares three alerts" '"count":3' "$P"
 S=$(curl -s -b $J/admin $U/api/policy)
 check "... they are marked as shared with everyone"                   true "$(echo "$S" | jq_ 'j.meta.alertRulesShared===true')"
