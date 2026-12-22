@@ -4,11 +4,20 @@
  * writes it in the audit log, sends it to Slack if that alert goes there, and remembers what happened to the message. Those two decide WHEN an alert
  * fires; everything after that is here, once.
  *
- * What a message can be (alert.slack.state): off (this alert does not go to Slack), queued (waiting), sent, summarized (named in a message about
- * several), failed (with the reason), not_configured (Slack is not set up).
+ * What a message can be (alert.slack.state): off (this alert does not go to Slack), queued (waiting; error and hint say why, once a try went wrong),
+ * sent, summarized (counted in a message about several), failed (with the reason), not_configured (Slack is not set up).
+ *
+ * Everything that waits is in the saved list itself, not in a queue beside it, so a restart forgets nothing. A message that may or may not have arrived
+ * is sent again: twice is better than never.
  */
 const { createStore } = require("./store");
+const SEC = 1000, MIN = 60 * SEC, HR = 60 * MIN;
 const KEEP = 1000, FEED = 200;
+const GAP = 1100;                                        // between two messages in one channel: Slack takes about one a second
+const DOWN = [5 * SEC, 15 * SEC, MIN, 5 * MIN];          // Slack is away: how long until the next try, after the first, second... failure
+const UNSURE = [MIN, 10 * MIN, HR, 2 * HR];              // no answer in time: each try may be a double, so these are far apart
+const GIVE_UP = 6 * HR, LATE = 10 * MIN;
+const nth = (list, n) => list[Math.min(n, list.length) - 1];
 const byNewest = (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt);
 
 // what the audit log says about an alert
@@ -18,9 +27,13 @@ function inWords(a) {
   return a.kindLabel + " for " + (a.person || "unknown") + " from " + (place || "unknown location") + (a.threshold > 1 ? " (" + a.matched + " in " + a.windowMinutes + " min)" : "");
 }
 
-// slack: see slack.js. record(row): the audit log, already signed as Sightline itself.
-function createOutbox({ dir, log, slack, record }) {
-  let alerts = [], lastFailRecorded = 0;
+const realClock = { now: () => Date.now(), after(ms, fn) { const t = setTimeout(fn, ms); if (t.unref) t.unref(); return () => clearTimeout(t); } };
+const born = a => Date.parse(a.createdAt) || 0;
+const laneOf = channel => String(channel || "").replace(/^#/, "").toLowerCase();
+
+// slack: see slack.js. clock: so tests need not wait. record(row): the audit log, already signed as Sightline itself.
+function createOutbox({ dir, log, slack, record, clock = realClock }) {
+  let alerts = [], lastFailRecorded = -Infinity;
   const store = createStore({ dir, file: "outbox.json", what: "Alerts", log, snapshot: () => ({ alerts }) });
   {
     // Until December 2026 each engine kept its own list, in its own file. Whatever is still in there comes along; the engines drop it at their next save.
@@ -31,26 +44,90 @@ function createOutbox({ dir, log, slack, record }) {
     if (alerts.length) log("Alerts loaded: " + alerts.length + (more.length ? " (" + more.length + " from the older files)" : ""));
   }
 
-  function mark(a, patch) { a.slack = Object.assign({}, a.slack, patch); store.save(); }
   function raise(list) {
-    for (const a of list) alerts.unshift(a);
+    for (const a of list) { if (a.slack.state === "queued" && !slack.configured) a.slack = { ...a.slack, state: "not_configured" }; alerts.unshift(a); }
     if (alerts.length > KEEP) alerts.length = KEEP;
     if (list.length) store.saveNow();                    // before the engine saves that it fired: after a crash an alert may come twice, never not at all
-    for (const a of list) { record({ cat: "alerts", action: a.type === "location" ? "alert.geo" : "alert.fired", target: a.ruleName, detail: inWords(a) }); deliver(a); }
+    for (const a of list) record({ cat: "alerts", action: a.type === "location" ? "alert.geo" : "alert.fired", target: a.ruleName, detail: inWords(a) });
+    pump();
   }
-  function deliver(a) {
-    if (a.slack.state !== "queued") return;
-    if (!slack.configured) return mark(a, { state: "not_configured" });
-    slack.sendAlert(a, r => {
-      if (r.ok) return mark(a, { state: "sent" });
-      if (r.summarized) return mark(a, { state: "summarized" });
-      mark(a, { state: "failed", error: r.error, hint: slack.hint(r.error) });
-      if (Date.now() - lastFailRecorded > 60000) { lastFailRecorded = Date.now(); record({ cat: "alerts", action: "alert.slack.failed", ok: false, target: a.ruleName, detail: "Slack did not accept the message: " + r.error }); }
-    });
+
+  /* ---- sending. Every channel has its own lane: one message at a time, and a lane that must wait holds up nobody else. */
+  const lanes = new Map(), flying = new Set(), air = new Set(), counts = { failed: 0, summarized: 0 };
+  let posted = [], alone = 0, cancelWake = null, closing = false;
+  const lane = key => { let l = lanes.get(key); if (!l) lanes.set(key, l = { busy: false, readyAt: 0, down: 0 }); return l; };
+  const isWaiting = a => a.slack.state === "queued" && !flying.has(a);
+
+  // look at what waits, start what can go now, and wake up again when the next one can
+  function pump() {
+    if (cancelWake) { cancelWake(); cancelWake = null; } if (closing || !slack.configured) return;
+    const t = clock.now(), byLane = new Map(); let wake = Infinity; const at = ms => { wake = Math.min(wake, ms); };
+    const old = alerts.filter(a => isWaiting(a) && t - born(a) >= GIVE_UP);
+    if (old.length) { for (const a of old) failed(a, a.slack.error || "too_late", ((a.slack.hint || "") + " Sightline stopped trying after 6 hours.").trim()); store.saveNow(); }
+    for (let i = alerts.length - 1; i >= 0; i--) {       // oldest first
+      const a = alerts[i]; if (!isWaiting(a)) continue; at(born(a) + GIVE_UP);
+      const key = laneOf(a.slack.channel || slack.channel); if (!byLane.has(key)) byLane.set(key, []); byLane.get(key).push(a);
+    }
+    for (const [key, list] of byLane) {
+      const l = lane(key); if (l.busy) continue;         // it looks again when its answer is in
+      if (l.readyAt > t) { at(l.readyAt); continue; }
+      const batch = choose(list, t); if (batch) send(l, batch, t); else for (const a of list) at(a.slack.bundle || a.slack.nextAt || t);
+    }
+    if (wake < Infinity) cancelWake = clock.after(Math.max(0, wake - t), pump);
+  }
+
+  // the next message of a lane: one alert, or several that go in one message together
+  function choose(list, t) {
+    for (const a of list) {
+      if (a.slack.bundle || (a.slack.nextAt || 0) > t) continue;
+      posted = posted.filter(x => t - x < MIN); if (posted.length + alone < slack.limits.perMinute) return [a];
+      const open = list.find(x => x.slack.bundle && !x.slack.unsure);                     // too many this minute: from here on they go in one message, a little later
+      a.slack = { ...a.slack, bundle: open ? open.slack.bundle : t + slack.limits.summaryMs }; store.save();
+    }
+    const due = list.filter(a => a.slack.bundle && a.slack.bundle <= t); return due.length ? due : null;
+  }
+
+  function send(l, batch, t) {
+    const one = batch.length === 1, first = batch[0]; l.busy = true; if (one) alone++; for (const a of batch) flying.add(a);
+    const p = Promise.resolve().then(() => slack.post({ channel: first.slack.channel, ...(one ? slack.message(first, t - born(first) > LATE) : slack.bundle(batch)) }))
+      .catch(e => ({ ok: false, why: "refused", error: "message_error: " + e.message })).then(r => {
+        l.busy = false; if (one) alone--; for (const a of batch) flying.delete(a);
+        answered(l, batch, r, clock.now()); store.saveNow(); pump();
+      });
+    air.add(p); p.then(() => air.delete(p));
+  }
+
+  function answered(l, batch, r, t) {
+    const one = batch.length === 1, wait = patch => { for (const a of batch) a.slack = { ...a.slack, error: r.error, hint: slack.hint(r.error), ...patch(a) }; };
+    l.readyAt = t + GAP; if (one && (r.ok || r.why === "unsure")) posted.push(t);
+    if (r.ok) {
+      if (l.down) { l.down = 0; log("Slack: posting works again."); } if (!one) counts.summarized += batch.length;
+      for (const a of batch) a.slack = { state: one ? "sent" : "summarized", channel: a.slack.channel, at: new Date(t).toISOString() };
+    } else if (r.why === "busy") { l.readyAt = t + r.retryAfter * SEC; wait(() => ({})); }
+    else if (r.why === "unsure") wait(a => { const unsure = (a.slack.unsure || 0) + 1, next = t + nth(UNSURE, unsure); return { unsure, ...(a.slack.bundle ? { bundle: next } : { nextAt: next }) }; });
+    else if (r.why === "down") { if (!l.down++) log("Slack: a message could not be delivered (" + r.error + "); trying again until it can."); l.readyAt = t + nth(DOWN, l.down); wait(() => ({})); }
+    else for (const a of batch) failed(a, r.error, slack.hint(r.error));
+  }
+
+  function failed(a, error, hint) {
+    a.slack = { state: "failed", channel: a.slack.channel, error, hint }; counts.failed++; log("Slack: a message was not delivered (" + error + ")");
+    if (clock.now() - lastFailRecorded > MIN) { lastFailRecorded = clock.now(); record({ cat: "alerts", action: "alert.slack.failed", ok: false, target: a.ruleName, detail: "Slack did not accept the message: " + error }); }
+  }
+
+  // messages that were still waiting when Sightline stopped go out now
+  function start() {
+    if (!slack.configured) { const left = alerts.filter(isWaiting); for (const a of left) a.slack = { ...a.slack, state: "not_configured" }; if (left.length) store.saveNow(); }
+    pump();
+  }
+  // before Sightline stops: nothing new goes out, and the answers to what is on its way are waited for a moment, so those are not posted again after the restart
+  async function close(ms) {
+    closing = true; if (cancelWake) cancelWake(); store.flush();
+    if (air.size) await Promise.race([Promise.all([...air]), new Promise(done => clock.after(ms, done))]);
+    store.flush();
   }
 
   const recent = since => { const t = since ? Date.parse(since) : 0; return alerts.filter(a => !t || Date.parse(a.createdAt) > t).slice(0, FEED); };
-  const status = () => ({ alerts: alerts.length, persistent: store.persistent() });
-  return { raise, recent, status, flush: store.flush };
+  const status = () => ({ alerts: alerts.length, waiting: alerts.filter(a => a.slack.state === "queued").length, ...counts, persistent: store.persistent() });
+  return { raise, recent, status, start, close };
 }
 module.exports = { createOutbox, inWords };

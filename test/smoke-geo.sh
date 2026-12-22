@@ -132,7 +132,7 @@ check "all thirty are raised in the app"                         30 "$(acount $U
 check "only some are posted one by one, the rest are summed up"  true "$([ "$SUMM" -ge 20 ] && echo true || echo false)"
 FP=$(( $(posts) - P0 ))
 check "... the ones posted one by one stay within the cap of six a minute (plus the one summary)" true "$([ $FP -ge 2 ] && [ $FP -le 7 ] && echo true || echo false)"
-check "... and ONE message says how many were left out"          true "$(curl -s $SL/_posts | jq_ "j.posts.filter(p=>/more location alerts/.test(p.text)&&p.text.includes('$SUMM')).length===1")"
+check "... and ONE message says how many were left out"          true "$(curl -s $SL/_posts | jq_ "j.posts.filter(p=>/more alerts/.test(p.text)&&p.text.includes('$SUMM')).length===1")"
 echo "--- nothing repeats ---"
 N1=$(acount $UA true); P1=$(posts); sleep 20
 check "after more polls the alerts are not raised again"          "$N1" "$(acount $UA true)"

@@ -10,8 +10,10 @@
  * Sightline only ever POSTS: it cannot read channels, messages or people. Nothing comes back from Slack to Sightline.
  *
  * Safety: everything that came from outside (people's names, app names, cities, reasons) is escaped, so a name like "<!channel>"
- * cannot ping a channel or build a link. Sending is paced (Slack allows about one message a second per channel), a burst is summed up in
- * one message once SLACK_MAX_PER_MINUTE is reached, and a failure never affects the alert itself: it is still raised in the app.
+ * cannot ping a channel or build a link.
+ *
+ * This file knows Slack: how to ask it (post, once), what its answers mean, and what the messages look like. It never waits or tries again:
+ * when to send, in what order, how often to try and when to sum up is the outbox's job (outbox.js).
  */
 const MANIFEST = {
   _metadata: { major_version: 1, minor_version: 1 },
@@ -29,6 +31,12 @@ const HINTS = {
   account_inactive: "The Slack app or workspace is inactive.", missing_scope: "The app is missing a permission. Recreate it from the Sightline manifest.",
   is_archived: "That channel is archived.", rate_limited: "Slack asked Sightline to slow down.", timeout: "Slack did not answer in time.", network_error: "Slack could not be reached."
 };
+/* What an answer means for the message, so that nobody else needs to know Slack's codes:
+ *   busy    slow down for retryAfter seconds          down     Slack is unreachable or broken for a moment
+ *   unsure  no answer in time: it may have arrived    refused  Slack will not take it, however often it is asked */
+const BROKEN = /^(network_error|http_5\d\d|internal_error|fatal_error|service_unavailable|request_timeout)$/;
+const meaning = error => /^rate_?limited$/.test(error) ? "busy" : error === "timeout" ? "unsure" : BROKEN.test(error) ? "down" : "refused";
+const ANSWER_MS = 30000;      // Slack nearly always answers within a second. Giving up early would post a message twice, so this is generous.
 
 function createSlack({ env, log, fetchFn }) {
   const token = String(env.SLACK_BOT_TOKEN || "").trim(), channel = String(env.SLACK_CHANNEL || "").trim();
@@ -37,14 +45,14 @@ function createSlack({ env, log, fetchFn }) {
   const publicUrl = String(env.SLACK_LINK_URL || env.PUBLIC_URL || "").replace(/\/+$/, ""),      // SLACK_LINK_URL so a site without sign-in can have links without PUBLIC_URL (which switches sign-in on)
      showIp = !/^(0|false|no|off)$/i.test(env.SLACK_SHOW_IP || "");
   const configured = !!(token && channel);
-  const stats = { sent: 0, failed: 0, summarized: 0, lastOkAt: null, lastError: null, lastErrorAt: null };
+  const stats = { sent: 0, lastOkAt: null, lastError: null, lastErrorAt: null };
   if (token && !channel) log("NOTE: SLACK_BOT_TOKEN is set but SLACK_CHANNEL is not: Slack alerts are off until a default channel is set.");
   if (!token && channel) log("NOTE: SLACK_CHANNEL is set but SLACK_BOT_TOKEN is not: Slack alerts are off until the token is set.");
   if (token && !/^xoxb-/.test(token)) log("NOTE: SLACK_BOT_TOKEN should start with xoxb- (the Bot User OAuth Token). A token starting differently will not work.");
   if (configured) log("Slack alerts are on (default channel " + channel + ")");
 
   async function call(method, body) {
-    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 8000);
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), ANSWER_MS);
     try {
       const r = await (fetchFn || fetch)(base + "/" + method, { method: "POST", headers: { "content-type": "application/json; charset=utf-8", authorization: "Bearer " + token }, body: JSON.stringify(body), signal: ctl.signal });
       if (r.status === 429) return { ok: false, error: "rate_limited", retryAfter: Math.min(60, Math.max(1, +r.headers.get("retry-after") || 5)) };
@@ -53,41 +61,15 @@ function createSlack({ env, log, fetchFn }) {
     } catch (e) { return { ok: false, error: e && e.name === "AbortError" ? "timeout" : "network_error" }; }
     finally { clearTimeout(t); }
   }
-  const note = r => { if (r.ok) { stats.sent++; stats.lastOkAt = new Date().toISOString(); } else { stats.failed++; stats.lastError = r.error; stats.lastErrorAt = new Date().toISOString(); log("Slack: a message was not delivered (" + r.error + ")"); } return r; };
-
-  // one at a time, a little apart, and a rate-limit answer is waited out and retried
-  const queue = []; let working = false; const sentAt = []; let suppressed = 0, summaryTimer = null;
-  const sleep = ms => new Promise(r => setTimeout(r, ms));
-  async function work() {
-    if (working) return; working = true;
-    while (queue.length) {
-      const job = queue.shift(); let r = null;
-      for (let tries = 0; tries < 3; tries++) {
-        r = await call("chat.postMessage", { channel: job.channel || channel, text: job.text, blocks: job.blocks, unfurl_links: false, unfurl_media: false });
-        if (r.error === "rate_limited") { await sleep(r.retryAfter * 1000); continue; }
-        if (r.error === "network_error" || r.error === "timeout") { await sleep(1500); continue; }
-        break;
-      }
-      note(r); try { job.done && job.done(r); } catch { /* the caller's problem */ }
-      if (queue.length) await sleep(1100);
-    }
-    working = false;
-  }
-  function flushSummary() {
-    summaryTimer = null; if (!suppressed) return; const n = suppressed; suppressed = 0;
-    enqueue({ text: "Sightline raised " + n + " more location alert" + (n === 1 ? "" : "s") + " in the last minute that were not posted one by one.", blocks: [{ type: "section", text: { type: "mrkdwn",
-      text: "*" + n + " more location alert" + (n === 1 ? "" : "s") + "* were raised in the last minute and not posted one by one, to keep this channel readable." + (publicUrl ? "\n<" + publicUrl + "/#/alerts|Open Sightline> to see them all." : "") } }] }, true);
-  }
-  function enqueue(job, skipCap) {
-    if (!configured) { try { job.done && job.done({ ok: false, error: "not_configured" }); } catch { /* ignore */ } return; }
-    const now = Date.now(); while (sentAt.length && now - sentAt[0] > 60000) sentAt.shift();
-    if (!skipCap && sentAt.length >= cap) {                                                              // a flood: sum it up instead of posting every one
-      suppressed++; stats.summarized++; if (!summaryTimer) { summaryTimer = setTimeout(flushSummary, summaryMs); if (summaryTimer.unref) summaryTimer.unref(); }
-      try { job.done && job.done({ ok: false, summarized: true }); } catch { /* ignore */ } return;
-    }
-    sentAt.push(now); queue.push(job); work();
+  // one message, one try. ok, or why not: see meaning() above
+  async function post({ channel: to, text, blocks }) {
+    if (!configured) return { ok: false, error: "not_configured", why: "refused" };
+    const r = await call("chat.postMessage", { channel: to || channel, text, blocks, unfurl_links: false, unfurl_media: false });
+    if (r.ok) { stats.sent++; stats.lastOkAt = new Date().toISOString(); return r; }
+    stats.lastError = r.error; stats.lastErrorAt = new Date().toISOString(); return Object.assign(r, { why: meaning(r.error), retryAfter: r.retryAfter || 5 });
   }
 
+  const when = iso => "<!date^" + Math.floor(Date.parse(iso) / 1000) + "^{date_short_pretty} at {time}|" + mx(iso, 40) + ">";      // each reader sees their own time zone
   function alertMessage(a) {
     const sev = { bad: "High", warn: "Medium", info: "Low" }[a.severity] || "Medium";
     const place = [a.where.city, a.where.region, a.where.country].filter(Boolean).join(", ") || "unknown location";
@@ -109,20 +91,28 @@ function createSlack({ env, log, fetchFn }) {
       { type: "section", text: { type: "mrkdwn", text: mx(a.body, 600) || "(no details)" } },
       { type: "context", elements: [{ type: "mrkdwn", text: "Severity: *" + sev + "*" + (link ? "  \u00b7  <" + link + "|Open in Sightline>" : "") }] }] };
   }
+  // the message for one alert. late: it was raised a while ago (Slack was away, or Sightline restarted), which the reader must know
+  function message(a, late) {
+    const m = a.where ? alertMessage(a) : genericMessage(a); if (!late) return m;
+    return { text: "Late: " + m.text, blocks: m.blocks.concat({ type: "context", elements: [{ type: "mrkdwn", text: "*Sent late.* This alert was raised " + when(a.createdAt) + "." }] }) };
+  }
+  // one message about several alerts, so a flood does not make the channel unreadable
+  function bundle(list) {
+    const n = list.length, what = n + " more alert" + (n === 1 ? "" : "s");
+    return { text: "Sightline: " + what + ", not posted one by one", blocks: [{ type: "section", text: { type: "mrkdwn", text: "*" + what + "*, not posted one by one to keep this channel readable." + (publicUrl ? "\n<" + publicUrl + "/#/alerts|Open Sightline> to see them all." : "") } }] };
+  }
   const info = () => ({ configured, channel: configured ? channel : "", tokenSet: !!token, channelSet: !!channel, maxPerMinute: cap, showIp,
-    sent: stats.sent, failed: stats.failed, summarized: stats.summarized, lastOkAt: stats.lastOkAt, lastError: stats.lastError, lastErrorAt: stats.lastErrorAt,
+    sent: stats.sent, lastOkAt: stats.lastOkAt, lastError: stats.lastError, lastErrorAt: stats.lastErrorAt,
     lastErrorHint: stats.lastError ? (HINTS[stats.lastError] || "Slack answered: " + stats.lastError) : null });
   return {
-    configured, info, manifest: () => JSON.parse(JSON.stringify(MANIFEST)), hint: code => HINTS[code] || (code ? "Slack answered: " + code : ""),
-    alertMessage, enqueue,
-    // an alert from the rules; done({ok,error,ts,summarized}) says what happened to it
-    sendAlert(a, done) { const m = a.where ? alertMessage(a) : genericMessage(a); enqueue({ channel: a.slack && a.slack.channel || "", text: m.text, blocks: m.blocks, done }); },
-    // a message so an admin can check the setup end to end: it waits for the answer
-    sendTest(who) {
-      return new Promise(resolve => {
-        if (!configured) return resolve({ ok: false, error: "not_configured" });
-        enqueue({ text: "Sightline test message from " + mx(who, 80) + ". If you can read this, Slack alerts are working.", blocks: [{ type: "section", text: { type: "mrkdwn", text: "*Sightline test message*\nSent by " + mx(who, 80) + ". If you can read this, Slack alerts are working." } }], done: resolve }, true);
-      });
+    configured, channel, limits: { perMinute: cap, summaryMs }, info, manifest: () => JSON.parse(JSON.stringify(MANIFEST)), hint: code => HINTS[code] || (code ? "Slack answered: " + code : ""),
+    alertMessage, message, bundle, post,
+    // a message so an admin can check the setup end to end. Someone is waiting for the answer, so it is not put in the outbox; only a "slow down" and a missing network are tried again, briefly.
+    async sendTest(who) {
+      const m = { text: "Sightline test message from " + mx(who, 80) + ". If you can read this, Slack alerts are working.", blocks: [{ type: "section", text: { type: "mrkdwn", text: "*Sightline test message*\nSent by " + mx(who, 80) + ". If you can read this, Slack alerts are working." } }] };
+      let r = null;
+      for (let tries = 0; tries < 3; tries++) { r = await post(m); if (r.ok || !(r.why === "busy" || r.why === "down")) break; if (tries < 2) await new Promise(ok => setTimeout(ok, r.why === "busy" ? r.retryAfter * 1000 : 1500)); }
+      return r;
     }
   };
 }

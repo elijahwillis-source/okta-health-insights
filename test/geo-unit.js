@@ -128,7 +128,7 @@ ok("the manifest file in the repo is the same as the one the app serves", JSON.s
 ok("the manifest description fits Slack's 140-character limit", MANIFEST.display_information.description.length <= 140);
 
 (async () => {
-  console.log("--- sending: pacing, retries, failures ---");
+  console.log("--- asking Slack: answers, failures, the test message ---");
   const calls = [], mk = (replies, env = {}) => { let i = 0; const fetchFn = async (url, opt) => { calls.push({ url, auth: opt.headers.authorization, body: JSON.parse(opt.body) }); const r = replies[Math.min(i++, replies.length - 1)]; return { status: r.status || 200, headers: { get: k => (r.headers || {})[k.toLowerCase()] || null }, json: async () => r.json }; };
     return createSlack({ env: Object.assign({ SLACK_BOT_TOKEN: "xoxb-secret", SLACK_CHANNEL: "#a", SLACK_API_BASE: "http://slack.test/api" }, env), log, fetchFn }); };
   let s = mk([{ json: { ok: true, ts: "1.2" } }]), r = await s.sendTest("Dana");
@@ -144,16 +144,13 @@ ok("the manifest description fits Slack's 140-character limit", MANIFEST.display
   const off = createSlack({ env: { SLACK_BOT_TOKEN: "xoxb-1" }, log }); r = await off.sendTest("x");
   ok("without a channel, Slack is off and a test says what is missing", !off.configured && r.error === "not_configured" && off.info().tokenSet && !off.info().channelSet);
 
-  calls.length = 0; s = mk([{ json: { ok: true, ts: "3" } }], { SLACK_MAX_PER_MINUTE: "3", SLACK_SUMMARY_SECONDS: "1" });
-  const base = createGeo({ dir: tmp(), log }).evaluate([ev()], [], [rule()], NOW)[0], done = [];
-  for (let i = 0; i < 7; i++) s.sendAlert(Object.assign({}, base, { id: "x" + i, slack: { state: "queued", channel: i === 0 ? "#special" : "" } }), x => done.push(x));
-  await new Promise(res => setTimeout(res, 5200));
-  const alertPosts = calls.filter(c => !/more location alert/.test(c.body.text)), summaries = calls.filter(c => /more location alert/.test(c.body.text));
-  ok("a flood is capped: only the first three are posted one by one", alertPosts.length === 3, alertPosts.length + " posted");
-  ok("... the rest are summed up in ONE message that says how many", summaries.length === 1 && /4 more location alerts/.test(summaries[0].body.text), summaries.length + " summaries: " + (summaries[0] && summaries[0].body.text));
-  ok("... each alert is told whether it was posted or summed up", done.filter(x => x.ok).length === 3 && done.filter(x => x.summarized).length === 4);
-  ok("a rule's own channel is used when it has one", alertPosts[0].body.channel === "#special" && alertPosts[1].body.channel === "#a");
-  ok("messages do not unfurl links", alertPosts.every(c => c.body.unfurl_links === false));
+  // what an answer means decides whether the outbox tries again (test/outbox-unit.js)
+  const why = async reply => { s = mk([reply]); return (await s.post({ text: "x" })).why; };
+  ok("answers that will not change are told apart from the ones worth another try", await why({ json: { ok: false, error: "is_archived" } }) === "refused" && await why({ json: { ok: false, error: "invalid_auth" } }) === "refused"
+    && await why({ status: 503, json: {} }) === "down" && await why({ json: { ok: false, error: "internal_error" } }) === "down" && await why({ status: 429, json: {} }) === "busy" && await why({ json: { ok: false, error: "ratelimited" } }) === "busy");
+  calls.length = 0; s = mk([{ json: { ok: true, ts: "3" } }]); await s.post({ channel: "#special", text: "x" }); await s.post({ text: "y" });
+  ok("a rule's own channel is used when it has one", calls[0].body.channel === "#special" && calls[1].body.channel === "#a");
+  ok("messages do not unfurl links", calls.every(c => c.body.unfurl_links === false));
 
   console.log("\n" + pass + " passed, " + fail + " failed");
   process.exit(fail ? 1 : 0);

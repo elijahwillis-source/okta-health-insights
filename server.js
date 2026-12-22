@@ -562,7 +562,7 @@ const server = http.createServer(async (req, res) => {
       return send(req, res, 200, { ...geo.simulate(rule, state.events), held: state.events.length, heldFrom: state.events.length ? state.events[0].published : null, rule,
         placesSeen: rule.places.map(p => ({ text: geoPlaceText(p), seen: seenIn.has(geoCountry(p.country)) })) });
     }
-    if (url.pathname === "/api/slack" && req.method === "GET") { if (!auth.roleAtLeast(who, "admin")) return forbid("admin"); return send(req, res, 200, slack.info()); }
+    if (url.pathname === "/api/slack" && req.method === "GET") { if (!auth.roleAtLeast(who, "admin")) return forbid("admin"); const { waiting, failed, summarized } = outbox.status(); return send(req, res, 200, { ...slack.info(), waiting, failed, summarized }); }
     if (url.pathname === "/api/slack/manifest" && req.method === "GET") {
       if (!auth.roleAtLeast(who, "admin")) return forbid("admin");
       const body = Buffer.from(JSON.stringify(slack.manifest(), null, 2) + "\n"); res.writeHead(200, { ...SEC_HEADERS, "content-type": "application/json; charset=utf-8", "content-length": body.length, "content-disposition": "attachment; filename=\"sightline-slack-app-manifest.json\"" }); return res.end(body);
@@ -602,7 +602,13 @@ function start() {
   else if (!cfg.dashPass && !auth.misconfigured) log("NOTE: neither single sign-on nor DASHBOARD_PASSWORD is set — make sure access is restricted by your platform (SSO/VPN).");
   if (!cfg.anthropicKey) log("NOTE: ANTHROPIC_API_KEY is not set — the assistant will be disabled.");
   server.listen(cfg.port, () => log(`Sightline listening on :${cfg.port} for ${cfg.orgUrl}`));
-  for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => { try { auth.flush(); outbox.flush(); geo.flush(); alertsEngine.flush(); } catch { /* shutting down */ } process.exit(0); });          // a redeploy must not sign anyone out
+  let leaving = false;
+  for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, async () => {
+    if (leaving) process.exit(0); leaving = true;                                          // asked twice: go now
+    const keep = () => { try { auth.flush(); geo.flush(); alertsEngine.flush(); } catch { /* shutting down */ } };          // a redeploy must not sign anyone out
+    keep(); try { await outbox.close(5000); } catch { /* shutting down */ } keep(); process.exit(0);
+  });
+  outbox.start();
   initIngest(); pollLogs(); backfillLoop(); setInterval(runAlerts, 30000); refreshApps(); setInterval(refreshApps, cfg.appsRefreshMin * 60000);
   google.start();
 }
