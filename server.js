@@ -70,6 +70,7 @@ const alertCore = require("./public/alerts-core.js");
 // the event helpers are shared with the page and the alert checks; never redefine them here (test/security-unit.js checks)
 const { appOf, userOf, isFail, idRefs, APP_ACTORS } = alertCore;
 const loginsOf = e => idRefs(e).map(r => r[0]);   // every login an event mentions about a person: the actor, plus User / AppUser targets
+const security = require("./security.js");   // the sweep's detection rules: password spray, success after failures (pure; tested in test/security-unit.js)
 const alertsEngine = require("./alerts").createAlerts({ dir: cfg.dataDir, log });
 const SILENT_MS = Math.max(1, +env.SILENT_AFTER_DAYS || 7) * 864e5;
 if (cfg.policyAdmins.length && !cfg.userHeader) log("NOTE: POLICY_ADMINS is set but USER_HEADER is not, so roles are NOT enforced (the sign-in name is shared and cannot prove who someone is). Set USER_HEADER only if a sign-in proxy sets it.");
@@ -486,25 +487,7 @@ async function assistantAppLookup(i) {
 // because spotting "ten failures, then a success from a new place" by eyeballing up to 90 days of events in a
 // list is exactly the kind of precise, sequential pattern an LLM is unreliable at. `events` must be newest
 // first (as every lookup here returns them) and unfiltered by errors_only, or the SUCCESS rows are missing.
-const SIGNIN_EVENT = /^user\.(session|authentication)\./i;
-function flagSuccessAfterFailures(events) {
-  const chrono = events.slice().reverse();   // oldest to newest, so a run of failures followed by a success reads in time order
-  const flags = []; let streak = [];
-  for (const e of chrono) {
-    if (!SIGNIN_EVENT.test(e.eventType || "")) continue;
-    const res = e.outcome && e.outcome.result;
-    if (isFail(e)) { streak.push(e); continue; }
-    if (res === "SUCCESS" && streak.length) {
-      const placesFailed = new Set(streak.map(f => [f.ip, f.city, f.country].filter(Boolean).join("|")));
-      const placeSucceeded = [e.ip, e.city, e.country].filter(Boolean).join("|");
-      if (placeSucceeded && !placesFailed.has(placeSucceeded)) {
-        flags.push({ failedAttempts: streak.length, failedFrom: [...new Set(streak.map(f => f.city || f.ip).filter(Boolean))], succeededAt: e.published, succeededFrom: { ip: e.ip, city: e.city, country: e.country } });
-      }
-    }
-    streak = [];
-  }
-  return flags;
-}
+// The rule itself lives in security.js (successAfterFailures).
 
 // the assistant's version: same search, trimmed to what it needs
 async function assistantUserLookup(i) {
@@ -517,14 +500,14 @@ async function assistantUserLookup(i) {
   let ev = r.events.filter(e => (e.actor && e.actor.type === "User" ? [e.actor] : []).concat((e.target || []).filter(t => t.type === "User" || t.type === "AppUser"))
     .some(x => (String(x.alternateId || "").toLowerCase().includes(ql)) || (q.includes("@") && String(x.alternateId || "").toLowerCase().split("@")[0] === local) || String(x.displayName || "").toLowerCase().includes(ql)));
   const totalFound = ev.length;
-  const suspiciousPatterns = flagSuccessAfterFailures(ev);   // computed before errors_only strips the SUCCESS rows out
+  const suspiciousPatterns = security.successAfterFailures(ev);   // computed before errors_only strips the SUCCESS rows out
   if (i.errors_only) ev = ev.filter(isFail);
   return { searchedDays: days, totalAboutThisPerson: totalFound, shown: Math.min(15, ev.length), truncatedByLimit: r.truncated, suspiciousPatterns,
     events: ev.slice(0, 15).map(e => ({ time: e.published, result: e.outcome && e.outcome.result, eventType: e.eventType, app: appOf(e), reason: (e.outcome && e.outcome.reason) || null, ip: e.ip, city: e.city, country: e.country })) };
 }
 
 /* ------------------------------------------------- org-wide suspicious activity (a security sweep, not one person) */
-// flagSuccessAfterFailures above catches "failed, then succeeded from somewhere new" for ONE named person. This is
+// security.successAfterFailures catches "failed, then succeeded from somewhere new" for ONE named person. This is
 // the org-wide version: one pass over every FAILURE/DENY in the window (never every event -- that would be the
 // whole log), read two ways:
 //   - grouped by IP, to catch password spraying: one IP failing sign-in against many distinct accounts
@@ -547,32 +530,6 @@ async function orgFailureSearch(days) {
   }
   return { days, since, truncated, events };
 }
-function spraySignals(failureEvents, minDistinctAccounts) {
-  minDistinctAccounts = minDistinctAccounts || 4;
-  const byIp = new Map();
-  for (const e of failureEvents) {
-    if (!SIGNIN_EVENT.test(e.eventType || "") || !e.ip) continue;
-    const who = loginsOf(e)[0]; if (!who) continue;
-    let s = byIp.get(e.ip); if (!s) { s = { ip: e.ip, city: e.city, country: e.country, accounts: new Set(), count: 0 }; byIp.set(e.ip, s); }
-    s.accounts.add(who.toLowerCase()); s.count++;
-  }
-  return [...byIp.values()].filter(s => s.accounts.size >= minDistinctAccounts).sort((a, b) => b.accounts.size - a.accounts.size).slice(0, 10)
-    .map(s => ({ ip: s.ip, city: s.city, country: s.country, distinctAccountsTargeted: s.accounts.size, totalFailures: s.count, sampleAccounts: [...s.accounts].slice(0, 8) }));
-}
-async function compromiseSignals(failureEvents, days, maxUsersToCheck) {
-  const byUser = new Map();
-  for (const e of failureEvents) {
-    if (!SIGNIN_EVENT.test(e.eventType || "")) continue;
-    const who = loginsOf(e)[0]; if (!who) continue;
-    byUser.set(who.toLowerCase(), (byUser.get(who.toLowerCase()) || 0) + 1);
-  }
-  const topUsers = [...byUser.entries()].sort((a, b) => b[1] - a[1]).slice(0, maxUsersToCheck).map(x => x[0]);
-  const results = await Promise.all(topUsers.map(async user => {
-    try { const r = await userSearchCached([user], days); return { user, patterns: flagSuccessAfterFailures(r.events) }; }
-    catch { return { user, patterns: [] }; }
-  }));
-  return results.filter(x => x.patterns.length).map(x => ({ user: x.user, patterns: x.patterns.slice(0, 3) }));
-}
 const orgSearchCache = new Map();   // this pull is expensive (org-wide, up to 90 days), so a repeat search within 5 minutes reuses it
 async function suspiciousActivitySearch(days) {
   days = Math.min(90, Math.max(1, +days || 30));
@@ -583,8 +540,8 @@ async function suspiciousActivitySearch(days) {
     try { r = await orgFailureSearch(days); } catch (err) { const e = new Error("Okta lookup failed: " + String(err.message || err).slice(0, 200)); e.status = 502; throw e; }
     orgSearchCache.set(key, { at: Date.now(), data: r }); if (orgSearchCache.size > 10) orgSearchCache.delete(orgSearchCache.keys().next().value);
   }
-  const passwordSprayIndicators = spraySignals(r.events);
-  const possibleCompromisedAccounts = await compromiseSignals(r.events, days, 15);
+  // only the most-failed accounts get the deeper per-person lookup (security.DEFAULTS.maxUsersToCheck); each one goes through the Okta gate
+  const { passwordSprayIndicators, possibleCompromisedAccounts } = await security.sweep(r.events, { days, lookupUser: (user, d) => userSearchCached([user], d) });
   return {
     searchedDays: days, failuresAndDeniesScanned: r.events.length, truncatedByLimit: r.truncated,
     passwordSprayIndicators, possibleCompromisedAccounts,
