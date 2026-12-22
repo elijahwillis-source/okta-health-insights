@@ -213,4 +213,8 @@ function createOkta(cfg, opts = {}) {
   return { readRange, searchUser, searchAppFailures, searchFailures, listApps, rateStatus, _pacing: { rl, gate, noteHeaders, note429, get: oktaGet } };   // _pacing: for the tests only
 }
 
-module.exports = { createOkta, slim };
+// what may go into a search: a person's name or login as Okta's q takes it (at most 10 words of 40 characters), and an app id
+const cleanQ = v => String(v == null ? "" : v).replace(/\s+/g, " ").trim().split(" ").slice(0, 10).map(k => k.slice(0, 40)).join(" ");
+const validAppId = id => typeof id === "string" && /^[A-Za-z0-9_-]{10,40}$/.test(id);
+
+module.exports = { createOkta, slim, cleanQ, validAppId };

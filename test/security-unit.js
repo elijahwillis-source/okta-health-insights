@@ -77,9 +77,10 @@ const newestFirst = list => list.slice().sort((a, b) => (a.published < b.publish
   ok("the sweep needs a lookupUser function", await sweep([], {}).then(() => false, () => true));
 
   console.log("\n--- one copy of the event helpers ---");
-  const src = fs.readFileSync(path.join(__dirname, "..", "server.js"), "utf8");
-  const dup = src.match(/^(?:const|let|var|function)\s+(appOf|userOf|userRefs|FAILS?|APP_ACTORS)\b/m);
-  ok("server.js does not define its own appOf / userOf / userRefs / FAILS / APP_ACTORS (they live in public/alerts-core.js)", !dup, dup && dup[0]);
+  for (const f of ["server.js", "iris.js"]) {
+    const dup = fs.readFileSync(path.join(__dirname, "..", f), "utf8").match(/^\s*(?:const|let|var|function)\s+(appOf|userOf|userRefs|FAILS?|APP_ACTORS)\b/m);
+    ok(f + " does not define its own appOf / userOf / userRefs / FAILS / APP_ACTORS (they live in public/alerts-core.js)", !dup, dup && dup[0]);
+  }
   const sec = fs.readFileSync(path.join(__dirname, "..", "security.js"), "utf8");
   ok("security.js makes no network calls and reads no settings", !/\bfetch\s*\(|require\(["'](?:https?|net)["']\)|process\.env/.test(sec));
 

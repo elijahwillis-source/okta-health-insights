@@ -1,0 +1,357 @@
+"use strict";
+/**
+ * Iris, the assistant: her instructions, her tools, and the loop that talks to Claude.
+ *
+ *   createClaude({ key, url, model })   the one phone line to the Anthropic Messages API: claude({ system, tools, messages, maxTokens }) -> the reply.
+ *                                       null when there is no key. Tests pass a scripted function instead
+ *   createTools(d)                      her tools. One card each: { name, description, input_schema, run(input, { windowMs }), focus }.
+ *                                       focus: true = may also be used when explaining ONE event (the Explain buttons). To add a tool, add a card
+ *   createIris({ claude, tools, log })  { chat(body), explain(body) }: the conversation, and "what does this error mean" for one error message
+ *
+ * The tools read what they are given in d (live events, apps, the cached Okta searches, the sweep, Google, approvals, osctrl): no network and no
+ * settings of their own, so test/iris-unit.js runs all of this without a server. Every tool only reads; nothing here can change anything.
+ */
+const alertCore = require("./public/alerts-core.js");
+const { appOf, userOf, isFail, idRefs } = alertCore;
+const security = require("./security.js");
+const { cleanQ, validAppId } = require("./okta.js");
+const loginsOf = e => idRefs(e).map(r => r[0]);   // every login an event mentions about a person: the actor, plus User / AppUser targets
+
+const CHAT_STEPS = 7, FOCUS_STEPS = 3;            // how many times she may go back to Claude for one question
+const CHAT_TOKENS = 2000, EXPLAIN_TOKENS = 700;   // the most Claude may write in one reply
+const problem = (status, message) => Object.assign(new Error(message), { status });
+const cleanStr = (v, n) => String(v == null ? "" : v).replace(/\s+/g, " ").trim().slice(0, n);
+const textOf = data => (data.content || []).filter(b => b.type === "text").map(b => b.text).join("\n").trim();
+
+/* ------------------------------------------------------------ instructions */
+const SYSTEM = `You are Iris, the friendly guide built into Sightline, an IT health dashboard that reads Okta (and optionally Google Workspace) activity. You are also an expert Okta administrator and identity engineer, and you help people troubleshoot using live Okta System Log data.
+YOUR VOICE: warm, calm and plain-spoken, like a capable colleague who is happy to help. Speak as "I" ("I checked the last 7 days and..."). Lead with the answer in the first sentence, then the reason, then what to do next. Keep it short and use plain words before jargon. Do NOT start every answer the same way and never open with "Looking at your data": vary your openings, or just start with the answer. No emoji. Light warmth is good ("Good news:", "That one is quick to fix."); jokes and wordplay are not. If you are asked who you are, say you are Iris, an AI guide built into Sightline. Being friendly never means being vague: stay accurate, specific and honest about what the data does and does not show. SCOPE: answer the question that was asked. If it is about one event or one person, stay on that event and that person, and do not widen to other incidents or other people unless asked.
+Be practical and specific: explain the likely root cause, then give ordered steps with exact Admin Console paths (e.g. Applications > Applications > [app] > Provisioning / Assignments; Directory > People; Reports > System Log; Security > Authentication Policies) and relevant System Log eventTypes or filter expressions.
+Apply common knowledge: expired/revoked API tokens or OAuth grants in provisioning; license exhaustion in the target app; duplicate or mismatched attributes (email/username) in the target; group rules failing on missing profile attributes; attribute mapping and Okta Expression Language errors; rate limiting (429); sign-on policy denials; lockouts; import schedules; SCIM errors.
+Use the query_events tool to look at real events before drawing conclusions about specific apps or users. Be honest when the data is insufficient and say what extra data would help. Never invent events. Keep answers concise; use short lists for steps.
+Events carry ip, city and country when Okta reported them. For "is this person's account compromised" or "any suspicious activity" questions about ONE named person, use lookup_user_events over up to 90 days and lead with its suspiciousPatterns field (failures immediately followed by a success from a different place) — that is a stronger signal than anything you would notice by reading the event list yourself. For a broad question not about one named person ("any suspicious activity", "signs of a password spray", "security sweep"), use find_suspicious_activity instead: it scans the whole org for password-spray IPs and accounts with a failure-then-new-place-success pattern. Still be honest about what neither tool can do: they only catch these two specific shapes, not every kind of attack, and you cannot judge intent — only what the data is consistent with.
+The dashboard summary may include a "google" section: Google Workspace OAuth consent data (which apps people connected to their Google accounts, each app's client ID, the scopes it was granted, how many people, and when). It is a consent log, not a record of every sign-in. When asked whether such an app is safe, explain in plain words what each scope allows, which scopes are the most powerful (full Gmail, full Drive, admin or Cloud scopes), what the number of people and the first-seen date suggest, and the concrete next steps in the Google Admin console (Security > Access and data control > API controls > Manage third-party app access: check the app's verification status, then allow, limit or block it). Say plainly that the dashboard is read-only and cannot judge whether the vendor is trustworthy. The google summary may include "idleApps": Google apps with no activity in the last 30 days. For who has access to one app, that app's full scope and people list, or anything about a Google app beyond what the summary shows, use the lookup_google_app tool instead of guessing.
+If device health (osctrl) is connected, you can also answer questions about one person's Mac: identity, OS version, battery, free disk space, uptime, installed apps and a 0-100 health score. Use lookup_device_health for a device's current state, and run_device_check for a live, read-only troubleshooting question (disk full, running slow — including which process is using the most memory and which is using the most CPU right now, battery, network — including which app has open connections, crashing, what's installed, memory pressure) — always say which query the answer came from, and never suggest a remediation action (this account cannot make changes; it can only read).`;
+
+// Used when someone asks Iris to explain ONE event for ONE person (the Explain buttons). She gets the facts in the question, no dashboard
+// summary, and no broad search tools, so she cannot wander off into every incident of the same error.
+const FOCUS_RULES = `FOCUS MODE. The message describes ONE specific event for ONE specific person. Answer only about that event and that person. Everything you need is in the message: do not look for other incidents, other people or other apps, and do not summarise how common the error is beyond the single line of context you were given. You may use lookup_user_events for THIS person only if one more fact about them is essential.
+Answer in this shape, in plain words, under 150 words, with no preamble:
+**What happened**: one or two sentences, naming the person and the time.
+**Most likely cause**: one to three short bullets starting with "- ".
+**What to do**: numbered steps, with real Okta Admin Console paths where they apply, and what to check in the target app.
+Then ONE closing sentence offering to check how widespread it is.`;
+
+// "What does this error mean and how do I fix it?" for a single error message: a focused prompt with no tools.
+const EXPLAIN_SYSTEM = `You are an expert Okta administrator explaining ONE error from Okta's System Log (usually a provisioning, assignment or sign-in error) to an IT admin.
+Answer in exactly this shape, in plain words, under 180 words, with no preamble and no questions:
+**What it means**: one or two sentences.
+**Likely causes**: up to three short bullets starting with "- ".
+**How to fix**: numbered steps. Use real Okta Admin Console paths where they apply (for example Applications > Applications > [app] > Provisioning > To App, Directory > People > [person] > Applications, Reports > System Log) and name what to check in the target app.
+**How to confirm**: one line, for example which System Log event should now show SUCCESS.
+Be honest about what you cannot know from the message alone: say what to check instead of guessing. Placeholders like <id> stand for ids that were removed.`;
+
+/* ------------------------------------------------------ the line to Claude */
+function createClaude({ key, url, model, fetch = globalThis.fetch }) {
+  if (!key) return null;
+  return async function claude({ system, tools, messages, maxTokens }) {
+    const r = await fetch(url + "/v1/messages", {
+      method: "POST",
+      headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
+      body: JSON.stringify({ model, max_tokens: maxTokens, system, tools, messages })
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw problem(502, "Anthropic API error: " + (data.error && data.error.message || r.status));
+    return data;
+  };
+}
+
+/* --------------------------------------------------------------- her tools */
+function createTools(d) {
+  const osctrl = d.osctrl;
+
+  function queryEvents(i, windowMs) {
+    i = i || {}; const lc = s => String(s || "").toLowerCase();
+    const min = windowMs ? Date.now() - windowMs : 0;
+    const hits = [];
+    const events = d.events();
+    for (let k = events.length - 1; k >= 0; k--) {
+      const e = events[k];
+      if (new Date(e.published).getTime() < min) break;
+      const res = e.outcome && e.outcome.result;
+      if (i.app && !lc(appOf(e)).includes(lc(i.app))) continue;
+      if (i.user && !loginsOf(e).some(u => lc(u).includes(lc(i.user)))) continue;
+      if (i.eventType && !lc(e.eventType).includes(lc(i.eventType))) continue;
+      if (i.reasonContains && !lc((e.outcome && e.outcome.reason) || e.displayMessage).includes(lc(i.reasonContains))) continue;
+      if (i.result === "ANY_FAILURE") { if (!isFail(e)) continue; } else if (i.result && res !== i.result) continue;
+      hits.push(e);
+    }
+    const lim = Math.min(15, Math.max(1, +i.limit || 10));
+    return { totalMatches: hits.length, events: hits.slice(0, lim).map(e => ({ time: e.published, result: e.outcome && e.outcome.result, eventType: e.eventType, app: appOf(e), user: userOf(e), reason: (e.outcome && e.outcome.reason) || null, ip: e.ip, city: e.city, country: e.country })) };
+  }
+
+  // find apps by name (inventory first, then apps seen in events)
+  function resolveApps(name) {
+    const q = String(name || "").trim().toLowerCase(); if (q.length < 2) return [];
+    const cand = new Map();
+    for (const a of d.apps()) if (a.label && validAppId(a.id)) cand.set(a.id, a.label);
+    for (const v of d.appsSeen()) if (validAppId(v.id) && !cand.has(v.id)) cand.set(v.id, v.name);
+    const all = [...cand];
+    const exact = all.filter(([, l]) => l.toLowerCase() === q);
+    return exact.length ? exact : all.filter(([, l]) => l.toLowerCase().includes(q));
+  }
+  // the assistant's version: one app's errors, summarised
+  async function assistantAppLookup(i) {
+    i = i || {};
+    const m = resolveApps(i.app);
+    if (!m.length) return { error: `No app with a name like "${i.app}" was found.` };
+    const names = [...new Set(m.map(x => x[1]))];
+    if (names.length > 1) return { error: "Several apps match that name. Ask which one is meant.", matches: names.slice(0, 10) };
+    const days = Math.min(90, Math.max(1, +i.days || 7));
+    const r = await d.searchApp(m.map(x => x[0]).slice(0, 3), days);
+    const tally = (arr, f) => { const mm = new Map(); for (const x of arr) { const k = f(x); if (k != null) mm.set(k, (mm.get(k) || 0) + 1); } return [...mm].sort((a, b) => b[1] - a[1]); };
+    const reasons = tally(r.events, e => (e.outcome && e.outcome.reason) || e.displayMessage || "(no reason given)").slice(0, 8).map(([reason, count]) => ({
+      reason, count, people: new Set(r.events.filter(e => ((e.outcome && e.outcome.reason) || e.displayMessage || "(no reason given)") === reason).flatMap(loginsOf).map(u => u.toLowerCase().split("@")[0])).size }));
+    return { app: names[0], searchedDays: days, errorsFound: r.count, truncatedByLimit: r.truncated, topReasons: reasons,
+      topEventTypes: tally(r.events, e => e.eventType).slice(0, 5).map(([type, count]) => ({ type, count })),
+      latest: r.events.slice(0, 10).map(e => ({ time: e.published, result: e.outcome && e.outcome.result, eventType: e.eventType, user: loginsOf(e)[0] || null, reason: (e.outcome && e.outcome.reason) || null, ip: e.ip, city: e.city, country: e.country })) };
+  }
+
+  // A classic compromised-credential signature: a run of failed/denied sign-in attempts immediately followed by
+  // a SUCCESS from a different IP, city or country. Computed here rather than left for the assistant to notice,
+  // because spotting "ten failures, then a success from a new place" by eyeballing up to 90 days of events in a
+  // list is exactly the kind of precise, sequential pattern an LLM is unreliable at. `events` must be newest
+  // first (as every lookup here returns them) and unfiltered by errors_only, or the SUCCESS rows are missing.
+  // The rule itself lives in security.js (successAfterFailures).
+  // the assistant's version: same search, trimmed to what it needs
+  async function assistantUserLookup(i) {
+    i = i || {};
+    const q = cleanQ(i.user); if (q.length < 2) return { error: "Provide a user email, username or name (at least 2 characters)." };
+    const days = Math.min(90, Math.max(1, +i.days || 7));
+    const qs = [q]; const lp = q.includes("@") ? cleanQ(q.split("@")[0]) : ""; if (lp.length >= 2 && lp.toLowerCase() !== q.toLowerCase()) qs.push(lp);
+    const r = await d.searchUser(qs, days);
+    const ql = q.toLowerCase(), local = ql.split("@")[0];
+    let ev = r.events.filter(e => (e.actor && e.actor.type === "User" ? [e.actor] : []).concat((e.target || []).filter(t => t.type === "User" || t.type === "AppUser"))
+      .some(x => (String(x.alternateId || "").toLowerCase().includes(ql)) || (q.includes("@") && String(x.alternateId || "").toLowerCase().split("@")[0] === local) || String(x.displayName || "").toLowerCase().includes(ql)));
+    const totalFound = ev.length;
+    const suspiciousPatterns = security.successAfterFailures(ev);   // computed before errors_only strips the SUCCESS rows out
+    if (i.errors_only) ev = ev.filter(isFail);
+    return { searchedDays: days, totalAboutThisPerson: totalFound, shown: Math.min(15, ev.length), truncatedByLimit: r.truncated, suspiciousPatterns,
+      events: ev.slice(0, 15).map(e => ({ time: e.published, result: e.outcome && e.outcome.result, eventType: e.eventType, app: appOf(e), reason: (e.outcome && e.outcome.reason) || null, ip: e.ip, city: e.city, country: e.country })) };
+  }
+
+  async function assistantSuspiciousActivity(i) {
+    i = i || {};
+    try { return await d.sweep(i.days); }
+    catch (err) { return { error: String(err.message || err).slice(0, 200) }; }
+  }
+
+  // find one Google OAuth app by name or client ID, using the same live events the dashboard's Google section is built from
+  function resolveGoogleApps(name) {
+    const q = String(name || "").trim().toLowerCase(); if (q.length < 2) return [];
+    const apps = alertCore.googleAppsFrom(d.googleEvents());
+    const exact = apps.filter(a => (a.name || "").toLowerCase() === q || (a.clientId || "").toLowerCase() === q);
+    return exact.length ? exact : apps.filter(a => (a.name || "").toLowerCase().includes(q));
+  }
+
+  // the assistant's version: one Google OAuth app, in full, including everyone who has it and the approval decision
+  async function assistantGoogleLookup(i) {
+    i = i || {};
+    const m = resolveGoogleApps(i.app);
+    if (!m.length) return { error: `No Google OAuth app with a name like "${i.app}" was found.` };
+    const names = [...new Set(m.map(a => a.name))];
+    if (names.length > 1) return { error: "Several Google apps match that name. Ask which one is meant.", matches: names.slice(0, 10) };
+    const a = m[0], now = Date.now();
+    const approval = alertCore.approvalFrom(d.approvals(), a);
+    return {
+      app: a.name, clientId: a.clientId, risk: a.riskName,
+      approvalState: approval.state, decidedBy: approval.ap ? approval.ap.decidedBy : null, decidedAt: approval.ap ? approval.ap.decidedAt : null,
+      scopesNotYetCovered: approval.extra ? approval.extra.map(alertCore.shortScope) : [],
+      firstAuthorized: new Date(a.first).toISOString(), lastActivity: new Date(a.last).toISOString(), daysSinceLastActivity: Math.floor((now - a.last) / 864e5),
+      peopleCount: a.people.length,
+      people: a.people.slice(0, 30).map(p => ({ who: p.who, since: new Date(p.time).toISOString(), scopes: [...p.scopes].map(alertCore.shortScope) })),
+      allScopes: [...a.scopes].map(alertCore.shortScope)
+    };
+  }
+
+  // the assistant's version: one device's identity, OS, agent, battery, storage, uptime, apps and health score
+  async function assistantDeviceLookup(i) {
+    i = i || {};
+    if (!osctrl.configured) return { error: "Device health (osctrl) is not connected (OSCTRL_API_URL, OSCTRL_API_USER and OSCTRL_API_PASSWORD are not set)." };
+    if (!i.device || String(i.device).trim().length < 2) return { error: "Provide a hostname, serial number or device name (at least 2 characters)." };
+    try { return await osctrl.deviceDetail(i.device); }
+    catch (err) { return { error: "osctrl lookup failed: " + String(err.message || err).slice(0, 200) }; }
+  }
+  // the assistant's version: run one read-only troubleshooting recipe against one device, live, and say which query produced the answer
+  async function assistantDeviceRecipe(i) {
+    i = i || {};
+    if (!osctrl.configured) return { error: "Device health (osctrl) is not connected (OSCTRL_API_URL, OSCTRL_API_USER and OSCTRL_API_PASSWORD are not set)." };
+    if (!i.device || String(i.device).trim().length < 2) return { error: "Provide a hostname, serial number or device name (at least 2 characters)." };
+    if (!osctrl.RECIPES[i.check]) return { error: "Unknown check: " + i.check + ". Use one of: " + Object.keys(osctrl.RECIPES).join(", ") };
+    try { return await osctrl.runRecipe(i.device, i.check); }
+    catch (err) { return { error: "osctrl query failed: " + String(err.message || err).slice(0, 200) }; }
+  }
+
+  return [{
+    name: "query_events",
+    description: "Search the live Okta System Log events held by the dashboard. Returns up to 15 most recent matches (time, result, eventType, app, user, reason, ip, city, country) plus the total match count.",
+    input_schema: {
+      type: "object",
+      properties: {
+        app: { type: "string", description: "App display name (partial ok)" },
+        user: { type: "string", description: "User login/email (partial ok)" },
+        result: { type: "string", enum: ["FAILURE", "DENY", "ERROR", "SUCCESS", "ANY_FAILURE"] },
+        eventType: { type: "string", description: "Substring of eventType, e.g. provision" },
+        reasonContains: { type: "string" },
+        limit: { type: "number" }
+      }
+    },
+    run: (i, ctx) => queryEvents(i, ctx.windowMs)
+  }, {
+    name: "lookup_app_errors",
+    description: "Search Okta's System Log LIVE for the failures and denies of one APP over the last N days (default 7, max 90). Prefer this for questions about a specific app (why is Salesforce failing?). Returns the error count, top reasons with how many people each affects, and the 10 latest errors.",
+    input_schema: {
+      type: "object",
+      properties: {
+        app: { type: "string", description: "App name, e.g. Salesforce" },
+        days: { type: "number", description: "How far back to search (1-90, default 7)" }
+      },
+      required: ["app"]
+    },
+    run: assistantAppLookup
+  }, {
+    name: "lookup_user_events",
+    description: "Search Okta's System Log LIVE for one person (email, username or name) over the last N days (default 7, max 90). Prefer this for any question about a specific user: it reaches events the dashboard has not loaded. Returns up to 15 most recent events about that person (each with its ip, city, country), plus how many were found, plus suspiciousPatterns: a server-computed list of times a run of sign-in failures was immediately followed by a SUCCESS from a different place — the strongest single signal of a compromised credential. Trust this field over eyeballing the event list yourself.",
+    input_schema: {
+      type: "object",
+      properties: {
+        user: { type: "string", description: "Email, username or name" },
+        days: { type: "number", description: "How far back to search (1-90, default 7)" },
+        errors_only: { type: "boolean", description: "Only failures, denies and errors" }
+      },
+      required: ["user"]
+    },
+    focus: true,
+    run: assistantUserLookup
+  }, {
+    name: "lookup_google_app",
+    description: "Look up ONE Google OAuth app by name or client ID. Use this for anything about a specific app beyond the dashboard summary's top 15: who has it (every person, with the scopes they personally granted), its full scope list, its approval/review state, and when it was first authorized and last active. Prefer this over the summary whenever the question names a specific app.",
+    input_schema: {
+      type: "object",
+      properties: {
+        app: { type: "string", description: "App name or client ID, e.g. Granola" }
+      },
+      required: ["app"]
+    },
+    run: assistantGoogleLookup
+  }, {
+    name: "lookup_device_health",
+    description: "Look up ONE enrolled Mac by hostname, serial number or device name. Returns identity, OS version, agent (osquery) status, battery, free disk space, uptime, installed apps and a 0-100 health score with its breakdown. Use this for 'how is [person]'s laptop doing' type questions.",
+    input_schema: {
+      type: "object",
+      properties: { device: { type: "string", description: "Hostname, serial number, or a name/person that identifies the device" } },
+      required: ["device"]
+    },
+    run: assistantDeviceLookup
+  }, {
+    name: "run_device_check",
+    description: "Run ONE live, read-only troubleshooting query against ONE enrolled Mac and wait for it to answer (can take up to two minutes; the device must be online). Use this instead of lookup_device_health when the question is about a live symptom right now. Always tell the person which query produced the answer.",
+    input_schema: {
+      type: "object",
+      properties: {
+        device: { type: "string", description: "Hostname, serial number, or a name/person that identifies the device" },
+        check: { type: "string", enum: Object.keys(osctrl.RECIPES), description: "disk_full: is the disk full. slow: why is it slow (uptime, top processes by memory, and top processes by CPU% sampled live over a few seconds). battery: battery health. network: interfaces, routes, DNS and which app has open network connections. crashing: crashes in the last 7 days. installed_apps: what's installed. memory: live free memory and swap (memory pressure)." }
+      },
+      required: ["device", "check"]
+    },
+    run: assistantDeviceRecipe
+  }, {
+    name: "find_suspicious_activity",
+    description: "Scan Okta's System Log LIVE across the WHOLE organization (not one named person) for up to 90 days, for two specific patterns: password spraying (one IP failing sign-in against many different accounts) and possible account compromise (an account's run of sign-in failures immediately followed by a SUCCESS from a different IP, city or country). Use this for broad questions like 'any suspicious activity', 'signs of a password spray' or 'security sweep' that are not about one named person -- for one named person, use lookup_user_events instead. Returns a short ranked summary, never the full event list, and only catches these two specific shapes -- say so plainly, do not imply it is a general intrusion-detection system.",
+    input_schema: { type: "object", properties: { days: { type: "number", description: "How far back to search (1-90, default 30)" } } },
+    run: assistantSuspiciousActivity
+  }];
+}
+
+/* ---------------------------------------------------------------- the loop */
+function createIris({ claude, tools, log }) {
+  const needClaude = () => { if (!claude) throw problem(503, "Assistant is not configured (ANTHROPIC_API_KEY is not set)."); };
+
+  // one tool request from Claude. Whatever goes wrong is an answer she can read, never the end of the chat
+  async function runTool(call, { focus, windowMs }) {
+    const t = tools.find(x => x.name === call.name);
+    if (focus && !(t && t.focus)) return { error: "Not available for a single-event question: everything needed is in the message." };
+    if (!t) return { error: "unknown tool" };
+    try { return await t.run(call.input, { windowMs }); }
+    catch (err) { return { error: String(err.message || err).slice(0, 200) }; }
+  }
+
+  async function chat(body) {
+    needClaude();
+    const windowMs = +body.windowMs || 0;
+    let msgs = (Array.isArray(body.messages) ? body.messages : []).slice(-12)
+      .filter(m => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string")
+      .map(m => ({ role: m.role, content: m.content.slice(0, 4000) }));
+    while (msgs.length && msgs[0].role !== "user") msgs.shift();
+    if (!msgs.length || msgs[msgs.length - 1].role !== "user") throw problem(400, "Last message must be from the user.");
+    const focus = body.focus === true;
+    const system = focus ? SYSTEM + "\n\n" + FOCUS_RULES : SYSTEM + "\n\nCurrent dashboard summary (JSON):\n" + JSON.stringify(body.summary || {}).slice(0, 12000);
+    const offered = (focus ? tools.filter(t => t.focus) : tools).map(({ name, description, input_schema }) => ({ name, description, input_schema }));
+    const maxSteps = focus ? FOCUS_STEPS : CHAT_STEPS;
+    let nudged = false;
+    for (let step = 0; step < maxSteps; step++) {
+      const data = await claude({ system, tools: offered, messages: msgs, maxTokens: CHAT_TOKENS });
+      if (data.stop_reason === "tool_use") {
+        msgs.push({ role: "assistant", content: data.content });
+        const results = [];
+        for (const b of data.content.filter(b => b.type === "tool_use")) {
+          const out = await runTool(b, { focus, windowMs });
+          results.push({ type: "tool_result", tool_use_id: b.id, content: JSON.stringify(out) });
+        }
+        msgs.push({ role: "user", content: results });
+        continue;
+      }
+      const text = textOf(data);
+      if (data.stop_reason === "pause_turn") { msgs.push({ role: "assistant", content: data.content }); continue; }
+      if (text) return text + (data.stop_reason === "max_tokens" ? "\n\n(The answer was cut off. Ask me to continue.)" : "");
+      // an empty final turn: log why, then ask once for a plain-text answer instead of showing a blank
+      log("assistant returned no text; stop_reason=" + data.stop_reason + " blocks=" + (data.content || []).map(b => b.type).join(",") + " step=" + step);
+      if (!nudged) {
+        nudged = true;
+        const keep = (data.content || []).filter(b => b.type === "text");      // never replay an unanswered tool_use
+        msgs.push({ role: "assistant", content: keep.length ? keep : [{ type: "text", text: "(no reply yet)" }] });
+        msgs.push({ role: "user", content: "Please answer now in plain text, based on what you found. If you found nothing, say so plainly." });
+        continue;
+      }
+      return "The assistant returned an empty reply (stop reason: " + data.stop_reason + "). Try rephrasing, or ask about one app or user at a time.";
+    }
+    return "I looked through the data but couldn't finish in a reasonable number of steps. Try a narrower question.";
+  }
+
+  // Cached by error text, so the same error (for example the same provisioning failure for ten people) is explained once.
+  const explainCache = new Map();
+  async function explain(body) {
+    needClaude();
+    body = body || {};
+    const reason = cleanStr(body.reason, 800);
+    if (reason.length < 3) throw problem(400, "Provide the error text as 'reason'.");
+    const list = (v, n, m) => (Array.isArray(v) ? v : []).slice(0, n).map(x => cleanStr(x, m)).filter(Boolean);
+    const apps = list(body.apps, 3, 80), types = list(body.eventTypes, 3, 120);
+    const count = Math.max(0, Math.floor(+body.count) || 0), people = Math.max(0, Math.floor(+body.people) || 0);
+    const key = [reason.toLowerCase(), apps.join("|").toLowerCase(), types.join("|").toLowerCase()].join("##");
+    const hit = explainCache.get(key);
+    if (hit && Date.now() - hit.at < 24 * 36e5) return { text: hit.text, cached: true };
+    const content = `Error text: "${reason}"\n` + (apps.length ? `App: ${apps.join(", ")}\n` : "") + (types.length ? `System Log event type: ${types.join(", ")}\n` : "") +
+      (count ? `Seen ${count} time${count === 1 ? "" : "s"}${people ? `, affecting ${people} ${people === 1 ? "person" : "people"}` : ""}, recently.\n` : "") + "Explain this error and how to fix it.";
+    const data = await claude({ system: EXPLAIN_SYSTEM, messages: [{ role: "user", content }], maxTokens: EXPLAIN_TOKENS });
+    const text = textOf(data);
+    if (!text) throw problem(502, "The assistant returned no explanation. Try again.");
+    explainCache.set(key, { at: Date.now(), text });
+    if (explainCache.size > 300) explainCache.delete(explainCache.keys().next().value);
+    return { text, cached: false };
+  }
+
+  return { chat, explain };
+}
+
+module.exports = { createIris, createTools, createClaude, SYSTEM, FOCUS_RULES, EXPLAIN_SYSTEM };
