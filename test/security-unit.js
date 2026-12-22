@@ -91,7 +91,7 @@ const newestFirst = list => list.slice().sort((a, b) => (a.published < b.publish
     const seen = new Set(), queue = ["server.js"], missing = [];
     while (queue.length) { const f = queue.shift(); if (seen.has(f)) continue; seen.add(f);
       if (!copied.has(f) && !copied.has(f.split("/")[0])) missing.push(f);
-      for (const m of fs.readFileSync(path.join(root, f), "utf8").matchAll(/require\(["']\.\/([^"']+)["']\)/g)) queue.push(m[1].endsWith(".js") ? m[1] : m[1] + ".js"); }
+      for (const m of fs.readFileSync(path.join(root, f), "utf8").matchAll(/require\(["']\.\/([^"']+)["']\)/g)) queue.push(path.posix.join(path.posix.dirname(f), m[1].endsWith(".js") ? m[1] : m[1] + ".js")); }   // relative to the file that asks for it
     ok("every local file server.js loads (directly or through another module) is copied into the image", missing.length === 0, "missing from the Dockerfile COPY: " + missing.join(", "));
   }
 

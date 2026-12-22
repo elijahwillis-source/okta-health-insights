@@ -26,7 +26,7 @@ let n = 0;
 const ev = (min, login, result, more) => Object.assign({ id: "e" + n++, published: iso(min), eventType: "user.session.start", displayMessage: "Sign in", outcome: { result, reason: result === "SUCCESS" ? null : "INVALID_CREDENTIALS" },
   actor: { type: "User", id: "u-" + login, alternateId: login, displayName: login }, target: [{ type: "AppInstance", id: "0oaBOX0000001", displayName: "Box" }], ip: "203.0.113.10", city: "Austin", country: "United States" }, more);
 const world = (more) => Object.assign({ events: () => [], apps: () => [{ id: "0oaBOX0000001", label: "Box" }, { id: "0oaZOOM000001", label: "Zoom" }, { id: "0oaZOOMRM0001", label: "Zoom Rooms" }], appsSeen: () => [{ id: "0oaOLD0000001", name: "Old Portal" }],
-  searchUser: async () => ({ events: [], truncated: false }), searchApp: async () => ({ events: [], count: 0, truncated: false }), sweep: async days => ({ searchedDays: days }), googleEvents: () => [], approvals: () => ({}),
+  searchUser: async () => ({ events: [], truncated: false }), searchApp: async () => ({ events: [], count: 0, truncated: false }), sweep: async days => ({ searchedDays: days }), supOf: () => null, googleEvents: () => [], approvals: () => ({}),
   osctrl: { configured: true, RECIPES, deviceDetail: async d => ({ device: d }), runRecipe: async (d, c) => ({ device: d, check: c }) } }, more);
 const tool = (name, w) => createTools(world(w)).find(t => t.name === name);
 
@@ -132,6 +132,24 @@ const tool = (name, w) => createTools(world(w)).find(t => t.name === name);
   { const r = await tool("lookup_google_app").run({ app: "nothing" }), s = await tool("find_suspicious_activity", { sweep: async () => { throw new Error("Okta lookup failed: x"); } }).run({}), s2 = await tool("find_suspicious_activity").run({ days: 5 });
     ok("lookup_google_app: an unknown app says so", !!r.error);
     ok("find_suspicious_activity: runs the shared sweep; its failure is an answer, not a crash", s2.searchedDays === 5 && /Okta lookup failed/.test(s.error)); }
+
+  console.log("\n--- known errors and people, the same as the pages ---");
+  { const V = require("../public/view-core.js"), rule = { name: "Old password sync", why: "Fixed in January", expiresAt: "2027-01-31T00:00:00.000Z", createdBy: "admin@example.com", match: { include: "sync" } };
+    const push = (min, login, more) => ev(min, "admin@example.com", "FAILURE", Object.assign({ eventType: "application.provision.user.push", outcome: { result: "FAILURE", reason: "password sync failed" }, target: [{ type: "User", alternateId: login, displayName: login }, { type: "AppInstance", id: "0oaBOX0000001", displayName: "Box" }] }, more));
+    const evs = [ev(1, "Jordan@example.com", "FAILURE"), push(2, "jordan@example.com"), push(3, "sam@example.com"), push(4, "SAM"), ev(5, "sam@example.com", "SUCCESS", { displayMessage: "password sync failed" })];
+    const w = { supOf: e => /sync/.test((e.outcome.reason || e.displayMessage)) ? rule : null, events: () => evs.slice().reverse(), searchApp: async () => ({ events: evs.slice(0, 4), count: 4, truncated: false }), searchUser: async () => ({ events: evs, truncated: false }) };
+    const a = await tool("lookup_app_errors", w).run({ app: "box" }), u = await tool("lookup_user_events", w).run({ user: "sam" }), q = tool("query_events", w).run({}, {});
+    ok("an app's errors: all are counted, and how many are known, by which rule and why", a.errorsFound === 4 && a.knownErrors === 3 && JSON.stringify(a.knownErrorRules) === '[{"name":"Old password sync","why":"Fixed in January","expires":"2027-01-31T00:00:00.000Z"}]', a);
+    ok("an app's errors: people are counted as on the app's page (who it is about, not the admin who did it)", a.peopleAffected === 2 && a.peopleAffected === V.countPeople(evs.slice(0, 4)) && a.topReasons.find(r => r.reason === "password sync failed").people === 2, a);
+    ok("an app's errors: each reason says how many of it are known", a.topReasons.find(r => r.reason === "password sync failed").known === 3 && !("known" in a.topReasons.find(r => r.reason === "INVALID_CREDENTIALS")));
+    ok("an app's errors: the latest ones name the person and carry the mark", a.latest[1].user === "jordan@example.com" && a.latest[1].known === true && !("known" in a.latest[0]));
+    ok("one person: known errors are marked and counted; a success never is", u.knownErrors === 2 && u.events.filter(e => e.known).length === 2 && !u.events.some(e => e.result === "SUCCESS" && e.known), u);
+    ok("the event search marks and counts them too", q.totalMatches === 5 && q.knownErrors === 3 && q.events.filter(e => e.known).length === 3 && q.knownErrorRules.length === 1);
+    const none = await tool("lookup_app_errors", Object.assign({}, w, { supOf: () => null })).run({ app: "box" });
+    ok("with nothing marked as known she is told 0, with no rules", none.knownErrors === 0 && !("knownErrorRules" in none));
+    ok("she is told what a known error is", /marked as known/.test(SYSTEM)); }
+  { const swept = [], t = tool("find_suspicious_activity", { supOf: () => { swept.push(1); return { name: "x" }; } }); await t.run({ days: 5 });
+    ok("the security sweep ignores known-error rules: a rule must never hide an attack", swept.length === 0); }
 
   console.log("\n--- one place for Iris ---");
   const src = f => fs.readFileSync(path.join(__dirname, "..", f), "utf8"), server = src("server.js");

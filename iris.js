@@ -8,11 +8,13 @@
  *                                       focus: true = may also be used when explaining ONE event (the Explain buttons). To add a tool, add a card
  *   createIris({ claude, tools, log })  { chat(body), explain(body) }: the conversation, and "what does this error mean" for one error message
  *
- * The tools read what they are given in d (live events, apps, the cached Okta searches, the sweep, Google, approvals, osctrl): no network and no
- * settings of their own, so test/iris-unit.js runs all of this without a server. Every tool only reads; nothing here can change anything.
+ * The tools read what they are given in d: live events, apps, the cached Okta searches, the sweep, Google, approvals, supOf (the known-error rule an
+ * error matches, or null) and osctrl. No network and no settings of their own, so test/iris-unit.js runs all of this without a server. Every tool only
+ * reads; nothing here can change anything.
  */
 const alertCore = require("./public/alerts-core.js");
-const { appOf, userOf, isFail, idRefs } = alertCore;
+const { appOf, userOf, isFail, idRefs, reasonOf } = alertCore;
+const { countPeople } = require("./public/view-core.js");   // people are counted the way the pages count them
 const security = require("./security.js");
 const { cleanQ, validAppId } = require("./okta.js");
 const loginsOf = e => idRefs(e).map(r => r[0]);   // every login an event mentions about a person: the actor, plus User / AppUser targets
@@ -29,6 +31,7 @@ YOUR VOICE: warm, calm and plain-spoken, like a capable colleague who is happy t
 Be practical and specific: explain the likely root cause, then give ordered steps with exact Admin Console paths (e.g. Applications > Applications > [app] > Provisioning / Assignments; Directory > People; Reports > System Log; Security > Authentication Policies) and relevant System Log eventTypes or filter expressions.
 Apply common knowledge: expired/revoked API tokens or OAuth grants in provisioning; license exhaustion in the target app; duplicate or mismatched attributes (email/username) in the target; group rules failing on missing profile attributes; attribute mapping and Okta Expression Language errors; rate limiting (429); sign-on policy denials; lockouts; import schedules; SCIM errors.
 Use the query_events tool to look at real events before drawing conclusions about specific apps or users. Be honest when the data is insufficient and say what extra data would help. Never invent events. Keep answers concise; use short lists for steps.
+Some errors are marked as known: the team has decided they are expected (a known-error rule, with a reason), so the dashboard leaves them out of its counts. Your tools still return them: known: true on an event, and knownErrors with the rules behind it. When some or all of the errors you are talking about are known, say so, give the rule's reason, and do not present them as a new problem. If someone asks about a known error itself, help as usual.
 Events carry ip, city and country when Okta reported them. For "is this person's account compromised" or "any suspicious activity" questions about ONE named person, use lookup_user_events over up to 90 days and lead with its suspiciousPatterns field (failures immediately followed by a success from a different place) — that is a stronger signal than anything you would notice by reading the event list yourself. For a broad question not about one named person ("any suspicious activity", "signs of a password spray", "security sweep"), use find_suspicious_activity instead: it scans the whole org for password-spray IPs and accounts with a failure-then-new-place-success pattern. Still be honest about what neither tool can do: they only catch these two specific shapes, not every kind of attack, and you cannot judge intent — only what the data is consistent with.
 The dashboard summary may include a "google" section: Google Workspace OAuth consent data (which apps people connected to their Google accounts, each app's client ID, the scopes it was granted, how many people, and when). It is a consent log, not a record of every sign-in. When asked whether such an app is safe, explain in plain words what each scope allows, which scopes are the most powerful (full Gmail, full Drive, admin or Cloud scopes), what the number of people and the first-seen date suggest, and the concrete next steps in the Google Admin console (Security > Access and data control > API controls > Manage third-party app access: check the app's verification status, then allow, limit or block it). Say plainly that the dashboard is read-only and cannot judge whether the vendor is trustworthy. The google summary may include "idleApps": Google apps with no activity in the last 30 days. For who has access to one app, that app's full scope and people list, or anything about a Google app beyond what the summary shows, use the lookup_google_app tool instead of guessing.
 If device health (osctrl) is connected, you can also answer questions about one person's Mac: identity, OS version, battery, free disk space, uptime, installed apps and a 0-100 health score. Use lookup_device_health for a device's current state, and run_device_check for a live, read-only troubleshooting question (disk full, running slow — including which process is using the most memory and which is using the most CPU right now, battery, network — including which app has open connections, crashing, what's installed, memory pressure) — always say which query the answer came from, and never suggest a remediation action (this account cannot make changes; it can only read).`;
@@ -70,6 +73,15 @@ function createClaude({ key, url, model, fetch = globalThis.fetch }) {
 function createTools(d) {
   const osctrl = d.osctrl;
 
+  // KNOWN ERRORS: the pages set them aside and count them; she sees every error, with the known ones marked and counted. Only failures can be known.
+  const ruleOf = e => (isFail(e) ? d.supOf(e) : null);
+  const row = (e, fields) => (ruleOf(e) ? Object.assign(fields, { known: true }) : fields);
+  function knownIn(events) {
+    const rules = new Set(); let n = 0;
+    for (const e of events) { const r = ruleOf(e); if (r) { n++; rules.add(r); } }
+    return n ? { knownErrors: n, knownErrorRules: [...rules].slice(0, 5).map(r => ({ name: r.name || (r.match && r.match.include) || "rule", why: r.why, expires: r.expiresAt })) } : { knownErrors: 0 };
+  }
+
   function queryEvents(i, windowMs) {
     i = i || {}; const lc = s => String(s || "").toLowerCase();
     const min = windowMs ? Date.now() - windowMs : 0;
@@ -87,7 +99,7 @@ function createTools(d) {
       hits.push(e);
     }
     const lim = Math.min(15, Math.max(1, +i.limit || 10));
-    return { totalMatches: hits.length, events: hits.slice(0, lim).map(e => ({ time: e.published, result: e.outcome && e.outcome.result, eventType: e.eventType, app: appOf(e), user: userOf(e), reason: (e.outcome && e.outcome.reason) || null, ip: e.ip, city: e.city, country: e.country })) };
+    return Object.assign({ totalMatches: hits.length }, knownIn(hits), { events: hits.slice(0, lim).map(e => row(e, { time: e.published, result: e.outcome && e.outcome.result, eventType: e.eventType, app: appOf(e), user: userOf(e), reason: (e.outcome && e.outcome.reason) || null, ip: e.ip, city: e.city, country: e.country })) });
   }
 
   // find apps by name (inventory first, then apps seen in events)
@@ -110,11 +122,13 @@ function createTools(d) {
     const days = Math.min(90, Math.max(1, +i.days || 7));
     const r = await d.searchApp(m.map(x => x[0]).slice(0, 3), days);
     const tally = (arr, f) => { const mm = new Map(); for (const x of arr) { const k = f(x); if (k != null) mm.set(k, (mm.get(k) || 0) + 1); } return [...mm].sort((a, b) => b[1] - a[1]); };
-    const reasons = tally(r.events, e => (e.outcome && e.outcome.reason) || e.displayMessage || "(no reason given)").slice(0, 8).map(([reason, count]) => ({
-      reason, count, people: new Set(r.events.filter(e => ((e.outcome && e.outcome.reason) || e.displayMessage || "(no reason given)") === reason).flatMap(loginsOf).map(u => u.toLowerCase().split("@")[0])).size }));
-    return { app: names[0], searchedDays: days, errorsFound: r.count, truncatedByLimit: r.truncated, topReasons: reasons,
+    const reasons = tally(r.events, reasonOf).slice(0, 8).map(([reason, count]) => {
+      const same = r.events.filter(e => reasonOf(e) === reason), known = same.filter(ruleOf).length;
+      return Object.assign({ reason, count, people: countPeople(same) }, known ? { known } : {});
+    });
+    return Object.assign({ app: names[0], searchedDays: days, errorsFound: r.count, peopleAffected: countPeople(r.events) }, knownIn(r.events), { truncatedByLimit: r.truncated, topReasons: reasons,
       topEventTypes: tally(r.events, e => e.eventType).slice(0, 5).map(([type, count]) => ({ type, count })),
-      latest: r.events.slice(0, 10).map(e => ({ time: e.published, result: e.outcome && e.outcome.result, eventType: e.eventType, user: loginsOf(e)[0] || null, reason: (e.outcome && e.outcome.reason) || null, ip: e.ip, city: e.city, country: e.country })) };
+      latest: r.events.slice(0, 10).map(e => row(e, { time: e.published, result: e.outcome && e.outcome.result, eventType: e.eventType, user: userOf(e), reason: (e.outcome && e.outcome.reason) || null, ip: e.ip, city: e.city, country: e.country })) });
   }
 
   // A classic compromised-credential signature: a run of failed/denied sign-in attempts immediately followed by
@@ -136,8 +150,8 @@ function createTools(d) {
     const totalFound = ev.length;
     const suspiciousPatterns = security.successAfterFailures(ev);   // computed before errors_only strips the SUCCESS rows out
     if (i.errors_only) ev = ev.filter(isFail);
-    return { searchedDays: days, totalAboutThisPerson: totalFound, shown: Math.min(15, ev.length), truncatedByLimit: r.truncated, suspiciousPatterns,
-      events: ev.slice(0, 15).map(e => ({ time: e.published, result: e.outcome && e.outcome.result, eventType: e.eventType, app: appOf(e), reason: (e.outcome && e.outcome.reason) || null, ip: e.ip, city: e.city, country: e.country })) };
+    return Object.assign({ searchedDays: days, totalAboutThisPerson: totalFound }, knownIn(ev), { shown: Math.min(15, ev.length), truncatedByLimit: r.truncated, suspiciousPatterns,
+      events: ev.slice(0, 15).map(e => row(e, { time: e.published, result: e.outcome && e.outcome.result, eventType: e.eventType, app: appOf(e), reason: (e.outcome && e.outcome.reason) || null, ip: e.ip, city: e.city, country: e.country })) });
   }
 
   async function assistantSuspiciousActivity(i) {

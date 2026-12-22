@@ -163,6 +163,11 @@ check "app errors: needs the password"            401 "$(code "localhost:8099/ap
 check "status advertises app lookup"              true "$(curl -s $A localhost:8099/api/status | jq_ 'j.appLookup===true')"
 R3=$(curl -s $A -XPOST localhost:8099/api/chat -H 'content-type: application/json' -d '{"messages":[{"role":"user","content":"lookup-app please"}],"summary":{},"windowMs":604800000}')
 check "assistant can look up an app's errors"     "errorsFound" "$R3"
+# the same question once the app's errors are marked as known: Iris is told how many are known, by which rule and why
+KR=$(curl -s $A -X POST -H 'content-type: application/json' -H "x-sightline-name: Test User" -d '{"rule":{"name":"Known sync noise","match":{"apps":["ServiceNow"]},"why":"Expected until the vendor fixes it."}}' localhost:8099/api/policy/suppressions)
+R3K=$(curl -s $A -XPOST localhost:8099/api/chat -H 'content-type: application/json' -d '{"messages":[{"role":"user","content":"lookup-app please"}],"summary":{},"windowMs":604800000}')
+check "assistant is told which of the errors are known" true "$(node -e 'const n=s=>+(/knownErrors\\?":(\d+)/.exec(s)||[,-1])[1]; console.log(n(process.argv[1])===0&&n(process.argv[2])>0&&process.argv[2].includes("Known sync noise"))' "$R3" "$R3K")"
+curl -s -o /dev/null $A -X DELETE -H "x-sightline-name: Test User" "localhost:8099/api/policy/suppressions/$(echo "$KR" | jq_ 'const f=o=>o&&typeof o==="object"?(o.name==="Known sync noise"&&o.id)||Object.values(o).map(f).find(Boolean):null;f(j)')?why=Test%20is%20over%20now"
 # an Okta that rejects the combined filter: the server falls back to filtering the errors itself
 MOCK_PORT=4011 MOCK_NO_RESULT_FILTER=1 node test/mock-okta.js >/tmp/smoke-okta2.log 2>&1 & PIDS+=($!)
 OKTA_ORG_URL=http://localhost:4011 OKTA_API_TOKEN=test PORT=8089 node server.js >/tmp/smoke-server-nofilter.log 2>&1 & PIDS+=($!)
