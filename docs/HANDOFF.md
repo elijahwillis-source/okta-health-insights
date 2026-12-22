@@ -9,7 +9,7 @@ when this was written (late October 2026) but depend on settings outside the rep
 - Code: `main` at commit `a2bcbc8` ("No break-glass; REQUIRE_SSO; scrolling and audit fixes") was the last change made in the chat sessions that built this.
 - Live at https://sightline.coolify.thoughtspot.com (Coolify). One replica, with a persistent volume at `/app/data`.
 - Sign-in through Okta works, with roles from three groups. **(check)** whether `REQUIRE_SSO=true` has been set in Coolify; it should be.
-- Server tests: seven suites, all passing on `main` (see `CLAUDE.md`). Browser tests: none in the repo (see below).
+- Server tests: seven suites, all passing on `main` (see `CLAUDE.md`). Browser tests: the Alerts and Integrations pages, and the slide-out panel (see below).
 
 ## The people and tools around it
 
@@ -57,7 +57,7 @@ when this was written (late October 2026) but depend on settings outside the rep
 
 ## Rebuild the browser tests (first job)
 
-The browser tests were Playwright scripts run against the mock services. They were kept outside the repo and are gone, **except** the Location alerts one, which was written into the repo: `test/browser/geo-ui.js` with its runner `run-geo-ui.sh` (a good pattern to copy: it starts the fake Okta, the fake Slack and the app on fixed ports, then drives a real browser). Rebuild the rest the same way
+The browser tests were Playwright scripts run against the mock services. They were kept outside the repo and are gone, **except** the Location alerts one, which was written into the repo: `test/browser/geo-ui.js` with its runner `run-geo-ui.sh` (a good pattern to copy: it starts the fake Okta, the fake Slack and the app on fixed ports, then drives a real browser). The slide-out panel has its own, `test/browser/drawer-ui.js`, on `page-alone.js`: the page alone with made-up answers, no servers, a few seconds; use that one for anything that only needs the page. Rebuild the rest the same way
 in `test/browser/` with its **own** `package.json` (Playwright as a dev dependency; the app itself stays dependency-free). Start the same stack the manual run
 above uses (mock Okta :4010, fake AI :4020, server :8090; mock OIDC :4061 and a sign-in server :8060 for the sign-in flow; mock Google for the Google page), one
 plain Node script per area, each printing `PASS`/`FAIL` lines. Wait for `#kpis .kpi` before asserting. Things the old suites verified, which are worth re-checking:

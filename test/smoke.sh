@@ -36,6 +36,11 @@ check "healthz is open"            200 "$(code localhost:8099/healthz)"
 check "no password -> 401"         401 "$(code localhost:8099/api/status)"
 check "wrong password -> 401"      401 "$(code -u admin:nope localhost:8099/api/status)"
 check "dashboard HTML served"      200 "$(code $A localhost:8099/)"
+check "the page's fonts are served without a password, as woff2" "200 font/woff2" "$(curl -s -o /dev/null -w '%{http_code} %{content_type}' localhost:8099/fonts/IBMPlexSans-Regular.woff2)"
+check "the all-clear drawing's script is served as JavaScript" "200 application/javascript; charset=utf-8" "$(curl -s -o /dev/null -w '%{http_code} %{content_type}' $A localhost:8099/hairline.js)"
+check "the shared 'errors in view' rules are served as JavaScript" "200 application/javascript; charset=utf-8" "$(curl -s -o /dev/null -w '%{http_code} %{content_type}' $A localhost:8099/view-core.js)"
+check "the slide-out panel's file is served as JavaScript" "200 application/javascript; charset=utf-8" "$(curl -s -o /dev/null -w '%{http_code} %{content_type}' $A localhost:8099/drawer-core.js)"
+check "only the listed font files can be fetched"  "404 0" "$(code localhost:8099/fonts/nope.woff2) $(curl -s --path-as-is localhost:8099/fonts/../server.js | grep -c createServer)"
 check "status reports live"        true "$(curl -s $A localhost:8099/api/status | jq_ 'j.live')"
 check "events backfilled"          3000 "$(curl -s $A localhost:8099/api/events | jq_ 'j.total>=3000?3000:j.total')"
 check "apps inventory loaded"      "Legacy HR Portal" "$(curl -s $A localhost:8099/api/apps)"
@@ -87,6 +92,8 @@ chat() { curl -s $A -XPOST localhost:8099/api/chat -H 'content-type: application
 check "assistant recovers from an empty reply"   "RECOVERED" "$(chat empty-reply)"
 check "assistant flags a cut-off answer"         "cut off" "$(chat cutoff)"
 check "assistant explains a persistent empty reply" "empty reply (stop reason: end_turn)" "$(chat always-empty)"
+check "assistant tries again when Claude is busy for a moment" "ANSWERED AFTER BUSY" "$(chat busy-once)"
+check "assistant says plainly when Claude declines"  "Claude declined to answer" "$(chat decline-me)"
 check "chat rejects bad history"   400 "$(code $A -XPOST localhost:8099/api/chat -H 'content-type: application/json' -d '{"messages":[{"role":"assistant","content":"x"}]}')"
 check "unknown route -> 404"       404 "$(code $A localhost:8099/nope)"
 
@@ -159,6 +166,11 @@ check "app errors: needs the password"            401 "$(code "localhost:8099/ap
 check "status advertises app lookup"              true "$(curl -s $A localhost:8099/api/status | jq_ 'j.appLookup===true')"
 R3=$(curl -s $A -XPOST localhost:8099/api/chat -H 'content-type: application/json' -d '{"messages":[{"role":"user","content":"lookup-app please"}],"summary":{},"windowMs":604800000}')
 check "assistant can look up an app's errors"     "errorsFound" "$R3"
+# the same question once the app's errors are marked as known: Iris is told how many are known, by which rule and why
+KR=$(curl -s $A -X POST -H 'content-type: application/json' -H "x-sightline-name: Test User" -d '{"rule":{"name":"Known sync noise","match":{"apps":["ServiceNow"]},"why":"Expected until the vendor fixes it."}}' localhost:8099/api/policy/suppressions)
+R3K=$(curl -s $A -XPOST localhost:8099/api/chat -H 'content-type: application/json' -d '{"messages":[{"role":"user","content":"lookup-app please"}],"summary":{},"windowMs":604800000}')
+check "assistant is told which of the errors are known" true "$(node -e 'const n=s=>+(/knownErrors\\?":(\d+)/.exec(s)||[,-1])[1]; console.log(n(process.argv[1])===0&&n(process.argv[2])>0&&process.argv[2].includes("Known sync noise"))' "$R3" "$R3K")"
+curl -s -o /dev/null $A -X DELETE -H "x-sightline-name: Test User" "localhost:8099/api/policy/suppressions/$(echo "$KR" | jq_ 'const f=o=>o&&typeof o==="object"?(o.name==="Known sync noise"&&o.id)||Object.values(o).map(f).find(Boolean):null;f(j)')?why=Test%20is%20over%20now"
 # an Okta that rejects the combined filter: the server falls back to filtering the errors itself
 MOCK_PORT=4011 MOCK_NO_RESULT_FILTER=1 node test/mock-okta.js >/tmp/smoke-okta2.log 2>&1 & PIDS+=($!)
 OKTA_ORG_URL=http://localhost:4011 OKTA_API_TOKEN=test PORT=8089 node server.js >/tmp/smoke-server-nofilter.log 2>&1 & PIDS+=($!)
@@ -185,7 +197,8 @@ UQ=$(node -e '
 const m=require("./server.js"); const ev=(id,actor,target)=>({id,published:new Date().toISOString(),eventType:"x",outcome:{result:"FAILURE",reason:"r"},actor,target});
 m.state.events.push(ev("1",{type:"SystemPrincipal",alternateId:"system@okta.com"},[{type:"AppUser",alternateId:"jane.doe@corp.int",displayName:"Jane Doe"},{type:"AppInstance",displayName:"Active Directory",id:"a"}]));
 m.state.events.push(ev("2",{type:"User",alternateId:"jane.doe@corp.com"},[{type:"AppInstance",displayName:"Slack",id:"b"}]));
-console.log(JSON.stringify([m.queryEvents({user:"jane.doe@corp.int"},0).totalMatches, m.queryEvents({user:"jane.doe@corp.com"},0).totalMatches, m.queryEvents({user:"nobody"},0).totalMatches]));')
+const q=m.irisTools.find(t=>t.name==="query_events");
+console.log(JSON.stringify(["jane.doe@corp.int","jane.doe@corp.com","nobody"].map(user=>q.run({user},{windowMs:0}).totalMatches)));')
 check "user search: AD login found"            "[1,1,0]" "$UQ"
 
 # --- brand: the name, the sign-in prompt, and the logo files ---
