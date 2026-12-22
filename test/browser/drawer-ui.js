@@ -3,6 +3,7 @@
 // It needs no servers: page-alone.js gives the page made-up answers.
 const { open, fail, grant, device } = require("./page-alone.js"), fs = require("fs"), path = require("path");
 const SHOTS = process.argv[2]; if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
+const shot = (page, name) => SHOTS && page.screenshot({ path: path.join(SHOTS, name + ".png") });
 let pass = 0, failed = 0; const ok = (n, c, x) => { console.log((c ? "PASS  " : "FAIL  ") + n + (!c && x !== undefined ? "  (" + JSON.stringify(x) + ")" : "")); c ? pass++ : failed++; };
 const LONG = "The connector could not update this account because " + "the directory refused the change and gave no details ".repeat(5).trim();
 const DRIVE = "https://www.googleapis.com/auth/drive";
@@ -126,7 +127,7 @@ const TESTS = {
     const lists = [["people", "#userTbl tr.urow", "sam@example.com", "jo@example.com"], ["google", "#gTbl tr.urow", "PDF Tool", "Calendly"], ["devices", "#devicesView tr.urow", "sam-mbp", "jo-mbp"], ["overview", "#secCard tr.urow", "203.0.113.5", "jo@example.com"]];
     await Promise.all(lists.map(async ([view, sel, one, two]) => {
       const t = await open({ world: world(), view }), { page } = t; if (view === "overview") await page.click("#secRescan"); await page.waitForSelector(sel); const name = view === "overview" ? "security" : view;
-      await row(page, one).focus(); await page.keyboard.press("Enter"); await settle(page); const p = await panel(page); ok(name + ": Enter on a row opens the panel, and you are in it", p && p.title === one && await at(page) === "panel", [p && p.title, await at(page)]);
+      await row(page, one).focus(); await page.keyboard.press("Enter"); await settle(page); await shot(page, name); const p = await panel(page); ok(name + ": Enter on a row opens the panel, and you are in it", p && p.title === one && await at(page) === "panel", [p && p.title, await at(page)]);
       await page.keyboard.press("Tab"); ok(name + ": ... Tab goes to its first button", await page.evaluate(() => document.activeElement.closest("#itemDrawer") && document.activeElement.tagName === "BUTTON"), await at(page));
       await page.keyboard.press("Escape"); await settle(page); ok(name + ": Escape closes it and puts you back on that row", await panel(page) === null && (await at(page)).startsWith(one), await at(page));
       await row(page, two).focus(); await page.keyboard.press("Space"); await settle(page); ok(name + ": the space bar opens a row too", (await panel(page) || {}).title === two, await panel(page));
@@ -136,7 +137,7 @@ const TESTS = {
       await page.mouse.move(5, 5); await row(page, one).click({ position: { x: 20, y: 10 } }); await settle(page); ok(name + ": a mouse click draws no keyboard outline", await page.evaluate(() => !document.querySelector("tr.urow:focus-visible, #itemDrawer:focus-visible")), await at(page));
       ok("no errors in the page (" + name + ")", t.errors.length === 0, t.errors); await t.close(); }));
     const t = await open({ world: world(), view: "people" }), { page } = t; await page.waitForSelector("#userTbl tr.urow");
-    await row(page, "sam@").click({ position: { x: 20, y: 10 } }); await page.locator("#idBody [data-askerr]").first().click(); await page.waitForTimeout(400); await page.locator("#idBody [data-knownerr]").first().click(); await page.waitForSelector(".modal");
+    await row(page, "sam@").click({ position: { x: 20, y: 10 } }); await page.locator("#idBody [data-askerr]").first().click(); await page.waitForTimeout(400); await page.locator("#idBody [data-knownerr]").first().click(); await page.waitForSelector(".modal"); await shot(page, "window-panel-iris");
     const state = () => page.evaluate(() => [document.querySelector(".modal") && "window", document.querySelector("#itemDrawer").classList.contains("open") && "panel", document.querySelector("#assistant").classList.contains("open") && "iris"].filter(Boolean).join(" "));
     const steps = [await state()]; for (let i = 0; i < 3; i++) { await page.keyboard.press("Escape"); await settle(page); steps.push(await state()); }
     ok("Escape closes one thing at a time: the window, then the panel, then Iris", JSON.stringify(steps) === '["window panel iris","panel iris","iris",""]', steps);
