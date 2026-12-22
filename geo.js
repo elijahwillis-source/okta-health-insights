@@ -6,13 +6,14 @@
  * These are worked out HERE, on the server, as each new event arrives, so they fire with nobody looking at the page, once, for everyone.
  * (The older alert rules are worked out in each person's browser.) What this file does:
  *   - normalizeRule: one place that decides what a valid rule is (the policy store calls it when rules are saved)
- *   - evaluate:      look at newly arrived events, decide which rules fire, remember what already fired (so a restart never repeats)
+ *   - evaluate:      look at newly arrived events, decide which rules fire, remember what already fired (so a restart never repeats). The alerts
+ *                    it raises are kept and sent by the outbox (outbox.js)
  *   - simulate:      the same decision over the events we hold, so a rule can be tried before it is saved
  *   - places:        which countries the held events come from, to help choose what to watch
  * Events with no known location are ignored (an internal address has no country, so it can neither match nor be "outside").
  * Only events from the last GEO_MAX_AGE_MINUTES count as news: after a restart the history reloads, and that must not alert again.
  */
-const fs = require("fs"), path = require("path"), crypto = require("crypto");
+const crypto = require("crypto"), { createStore } = require("./store");
 
 const err = (status, message) => Object.assign(new Error(message), { status });
 const clip = (v, n) => String(v == null ? "" : v).replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
@@ -61,7 +62,7 @@ const KINDS = {
   invalid_password: { label: "Invalid passwords", test: e => e.eventType === "user.session.start" && FAILED(resultOf(e)) && INVALID_RE.test(((e.outcome && e.outcome.reason) || "") + " " + (e.displayMessage || "")) },
   mfa_failed: { label: "MFA failures", test: e => /^user\.authentication\.auth_via_mfa$|^user\.mfa\./.test(e.eventType || "") && FAILED(resultOf(e)) }
 };
-const LIMITS = { rules: 50, places: 100, name: 120, count: 1000, windowMax: 1440, cooldownMax: 1440, alerts: 500 };
+const LIMITS = { rules: 50, places: 100, name: 120, count: 1000, windowMax: 1440, cooldownMax: 1440 };
 
 function parsePlace(p) {
   let parts;
@@ -107,22 +108,9 @@ function matches(rule, e) {
 const groupOf = (rule, e) => rule.per === "all" ? "*" : personOf(e).toLowerCase() || "?";
 
 function createGeo({ dir, log, maxAgeMinutes = 30 }) {
-  const file = path.join(dir, "geo-alerts.json");
-  let alerts = [], fired = {}, persistent = false, lastEval = null, timer = null, dirty = false, clock = Date.now();      // clock: the time of the latest check, so old entries are cleaned relative to it
-  try { fs.mkdirSync(dir, { recursive: true }); fs.accessSync(dir, fs.constants.W_OK); persistent = true; } catch { /* memory only: alerts will not survive a restart */ }
-  try {
-    const raw = JSON.parse(fs.readFileSync(file, "utf8"));
-    alerts = Array.isArray(raw.alerts) ? raw.alerts.slice(0, LIMITS.alerts) : []; fired = raw.fired && typeof raw.fired === "object" ? raw.fired : {};
-    log("Location alerts loaded: " + alerts.length + " recent alerts");
-  } catch (e) { if (e.code !== "ENOENT") log("Location alerts file could not be read, starting empty: " + e.message); }
-
-  function flush() {
-    if (!persistent || !dirty) return; dirty = false; clearTimeout(timer); timer = null;
-    const cut = clock - 2 * 864e5; for (const k of Object.keys(fired)) if (fired[k] < cut) delete fired[k];
-    try { const tmp = file + "." + process.pid + ".tmp"; fs.writeFileSync(tmp, JSON.stringify({ alerts, fired }), { mode: 0o600 }); fs.renameSync(tmp, file); }
-    catch (e) { persistent = false; log("Location alerts: could not save (" + e.message + "); they will not survive a restart."); }
-  }
-  const save = () => { dirty = true; if (!timer) { timer = setTimeout(flush, 1500); if (timer.unref) timer.unref(); } };
+  let lastEval = null, clock = Date.now();      // clock: the time of the latest check, so old entries are cleaned relative to it
+  const store = createStore({ dir, file: "geo-alerts.json", what: "Location alerts", log, snapshot() { const cut = clock - 2 * 864e5; for (const k of Object.keys(fired)) if (fired[k] < cut) delete fired[k]; return { fired }; } });
+  const saved = store.load().fired, fired = saved && typeof saved === "object" ? saved : {};                       // what was already looked at, and the cooldowns
 
   // how many events like this one (same rule, same person unless the rule counts everyone) happened in the rule's window up to this event
   function countBefore(rule, e, g, events) {
@@ -153,11 +141,10 @@ function createGeo({ dir, log, maxAgeMinutes = 30 }) {
         };
         a.type = "location"; a.title = rule.name; a.link = { view: "alerts" };                         // the same shape as every other alert in the feed
         a.body = (a.person || "unknown") + " \u00b7 " + ([a.where.city, a.where.region, a.where.country].filter(Boolean).join(", ") || "unknown location") + (n > 1 ? " \u00b7 " + n + " in " + winTxt(rule.windowMinutes) : "");
-        alerts.unshift(a); out.push(a);
+        out.push(a);
       }
     }
-    if (alerts.length > LIMITS.alerts) alerts.length = LIMITS.alerts;
-    if (out.length || fresh.length) save();
+    if (out.length || fresh.length) store.save();
     return out;
   }
 
@@ -193,9 +180,7 @@ function createGeo({ dir, log, maxAgeMinutes = 30 }) {
     return { from, unknownLocation: unknown, countries: list.slice(0, 80) };
   }
 
-  const recent = since => { const t = since ? Date.parse(since) : 0; return alerts.filter(a => !t || Date.parse(a.createdAt) > t).slice(0, 200); };
-  function setSlack(id, patch) { const a = alerts.find(x => x.id === id); if (a) { a.slack = Object.assign({}, a.slack, patch); save(); } return a || null; }
-  const status = () => ({ lastEvaluated: lastEval, alerts: alerts.length, persistent, maxAgeMinutes });
-  return { evaluate, simulate, places, recent, setSlack, status, flush };
+  const status = () => ({ lastEvaluated: lastEval, persistent: store.persistent(), maxAgeMinutes });
+  return { evaluate, simulate, places, status, flush: store.flush };
 }
 module.exports = { createGeo, normalizeRule, matches, KINDS, LIMITS, cc, shown, placeText, allCountries, watchlistCountries };

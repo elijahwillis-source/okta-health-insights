@@ -71,6 +71,7 @@ const alertCore = require("./public/alerts-core.js");
 const { APP_ACTORS } = alertCore;
 const security = require("./security.js");   // the sweep's detection rules: password spray, success after failures (pure; tested in test/security-unit.js)
 const alertsEngine = require("./alerts").createAlerts({ dir: cfg.dataDir, log });
+const outbox = require("./outbox").createOutbox({ dir: cfg.dataDir, log, slack, record: row => audit.write({ ...row, actor: SYSTEM_ACTOR }) });      // keeps, records and sends every alert the two engines raise
 const SILENT_MS = Math.max(1, +env.SILENT_AFTER_DAYS || 7) * 864e5;
 if (cfg.policyAdmins.length && !cfg.userHeader) log("NOTE: POLICY_ADMINS is set but USER_HEADER is not, so roles are NOT enforced (the sign-in name is shared and cannot prove who someone is). Set USER_HEADER only if a sign-in proxy sets it.");
 
@@ -129,26 +130,10 @@ async function fetchRange(sinceIso, untilIso, kind = "fg") {
 }
 
 // Location alerts are worked out here, as events arrive, so they fire with nobody looking at the page. A failure here must never stop the poll.
-let lastSlackAudit = 0;
-// An alert was raised: record it, and post it to Slack if that alert is routed there. "store" is whoever keeps the alert (geo, or the shared-alerts engine).
-function deliverAlert(a, store) {
-  const place = a.where ? [a.where.city, a.where.region, a.where.country].filter(Boolean).join(", ") : "";
-  const detail = a.type === "location" ? a.kindLabel + " for " + (a.person || "unknown") + " from " + (place || "unknown location") + (a.threshold > 1 ? " (" + a.matched + " in " + a.windowMinutes + " min)" : "") : (a.title + ": " + a.body).slice(0, 300);
-  audit.write({ cat: "alerts", action: a.type === "location" ? "alert.geo" : "alert.fired", actor: SYSTEM_ACTOR, target: a.ruleName, detail });
-  if (a.slack.state !== "queued") return;
-  if (!slack.configured) { store.setSlack(a.id, { state: "not_configured" }); return; }
-  slack.sendAlert(a, r => {
-    if (r.ok) return store.setSlack(a.id, { state: "sent" });
-    if (r.summarized) return store.setSlack(a.id, { state: "summarized" });
-    store.setSlack(a.id, { state: "failed", error: r.error, hint: slack.hint(r.error) });
-    if (Date.now() - lastSlackAudit > 60000) { lastSlackAudit = Date.now(); audit.write({ cat: "alerts", action: "alert.slack.failed", ok: false, actor: SYSTEM_ACTOR, target: a.ruleName, detail: "Slack did not accept the message: " + r.error }); }
-  });
-}
-// Location alerts are worked out here, as events arrive, so they fire with nobody looking at the page. A failure here must never stop the poll.
 function onFresh(fresh) {
   try {
     const rules = policy.geoRulesEnabled(); if (!rules.length) return;
-    for (const a of geo.evaluate(fresh, state.events, rules)) deliverAlert(a, geo);
+    outbox.raise(geo.evaluate(fresh, state.events, rules));
   } catch (e) { log("Location alerts failed: " + e.message); }
 }
 
@@ -178,8 +163,7 @@ function runAlerts() {
     if (!state.events.length && !(gst && gst.events)) return;
     if (gst) { const ck = gst.events + ":" + gst.seq + ":" + gst.epoch; if (ck !== gCk) { gCk = ck; gEvents = google.events({}); gApps = alertCore.googleAppsFrom(gEvents); } }
     else { gEvents = []; gApps = []; gCk = null; }
-    const raised = alertsEngine.evaluate({ rules, events: state.events, catchingUp: state.catchingUp, supOf, silentNames, google: { configured: !!gst, events: gEvents, approvals: policy.approvals() }, googleApps: () => gApps });
-    for (const a of raised) deliverAlert(a, alertsEngine);
+    outbox.raise(alertsEngine.evaluate({ rules, events: state.events, catchingUp: state.catchingUp, supOf, silentNames, google: { configured: !!gst, events: gEvents, approvals: policy.approvals() }, googleApps: () => gApps }));
   } catch (e) { log("Shared alerts failed: " + e.message); }
 }
 
@@ -480,7 +464,7 @@ const server = http.createServer(async (req, res) => {
       return send(req, res, 200, {
         live: true, org: (() => { try { return new URL(cfg.orgUrl).host; } catch { return ""; } })(), assistant: !!cfg.anthropicKey, serverTime: Date.now(), eventCount: state.events.length, appCount: state.apps.length,
         cursor: state.cursor, lastPollOk: state.lastPollOk, lastError: state.lastError, catchingUp: state.catchingUp, lookbackDays: cfg.lookbackDays,
-        catchUp: catchUpInfo(), lookup: true, appLookup: true, google: google.status(), osctrl: osctrl.status(), rateLimit: rateStatus(), geo: geo.status(), alerts: alertsEngine.status(), slack: { configured: slack.configured }
+        catchUp: catchUpInfo(), lookup: true, appLookup: true, google: google.status(), osctrl: osctrl.status(), rateLimit: rateStatus(), geo: geo.status(), alerts: alertsEngine.status(), outbox: outbox.status(), slack: { configured: slack.configured }
       });
 
     if (req.method === "GET" && url.pathname === "/api/google/events") {
@@ -567,8 +551,7 @@ const server = http.createServer(async (req, res) => {
     }
     // ---- location alerts and Slack
     if ((url.pathname === "/api/alerts/feed" || url.pathname === "/api/geo/alerts") && req.method === "GET") {
-      const since = url.searchParams.get("since"), list = geo.recent(since).concat(alertsEngine.recent(since)).sort((x, y) => Date.parse(y.createdAt) - Date.parse(x.createdAt)).slice(0, 200);
-      return send(req, res, 200, { serverTime: Date.now(), alerts: list });
+      return send(req, res, 200, { serverTime: Date.now(), alerts: outbox.recent(url.searchParams.get("since")) });
     }
     if (url.pathname === "/api/geo/places" && req.method === "GET") return send(req, res, 200, { ...geo.places(state.events), all: geoAllCountries(), watchlist: geoWatchlist() });
     if (url.pathname === "/api/geo/preview" && req.method === "POST") {
@@ -619,7 +602,7 @@ function start() {
   else if (!cfg.dashPass && !auth.misconfigured) log("NOTE: neither single sign-on nor DASHBOARD_PASSWORD is set — make sure access is restricted by your platform (SSO/VPN).");
   if (!cfg.anthropicKey) log("NOTE: ANTHROPIC_API_KEY is not set — the assistant will be disabled.");
   server.listen(cfg.port, () => log(`Sightline listening on :${cfg.port} for ${cfg.orgUrl}`));
-  for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => { try { auth.flush(); geo.flush(); alertsEngine.flush(); } catch { /* shutting down */ } process.exit(0); });          // a redeploy must not sign anyone out
+  for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => { try { auth.flush(); outbox.flush(); geo.flush(); alertsEngine.flush(); } catch { /* shutting down */ } process.exit(0); });          // a redeploy must not sign anyone out
   initIngest(); pollLogs(); backfillLoop(); setInterval(runAlerts, 30000); refreshApps(); setInterval(refreshApps, cfg.appsRefreshMin * 60000);
   google.start();
 }

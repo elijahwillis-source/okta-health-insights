@@ -1,7 +1,7 @@
 FROM node:22-alpine
 WORKDIR /app
 ENV NODE_ENV=production PORT=8080
-COPY package.json server.js google.js osctrl.js policy.js auth.js audit.js geo.js slack.js alerts.js security.js okta.js iris.js ./
+COPY package.json server.js google.js osctrl.js policy.js auth.js audit.js geo.js slack.js alerts.js outbox.js store.js security.js okta.js iris.js ./
 COPY public ./public
 # the internal CA that signs *.coolify.thoughtspot.com, needed to trust osctrl's HTTPS endpoint (see sightline-osctrl-integration.md).
 # Harmless when osctrl is not configured; never disable certificate verification instead of trusting this.

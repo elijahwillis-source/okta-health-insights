@@ -95,9 +95,8 @@ console.log("--- trying a rule before saving it gives the same answer as the liv
 console.log("--- it survives a restart ---");
 {
   const dir = tmp(), r = rule({ slack: true }), e = ev({ ago: 2 });
-  const g1 = createGeo({ dir, log }); const a = g1.evaluate([e], [e], [r], NOW)[0]; g1.setSlack(a.id, { state: "sent" }); g1.flush();
+  const g1 = createGeo({ dir, log }); g1.evaluate([e], [e], [r], NOW); g1.flush();
   const g2 = createGeo({ dir, log });
-  ok("the alerts and their Slack state are still there", g2.recent().length === 1 && g2.recent()[0].slack.state === "sent");
   ok("the same event, replayed after the restart, does not alert again", g2.evaluate([e], [e], [r], NOW).length === 0);
   ok("the file is private (readable only by its owner)", (fs.statSync(path.join(dir, "geo-alerts.json")).mode & 0o077) === 0);
 }

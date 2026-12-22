@@ -101,15 +101,13 @@ console.log("--- the server engine ---");
   const a1 = createAlerts({ dir, log }), out = a1.evaluate(inp());
   ok("it raises the alert, with a title, a body, a severity and a link, and queues it for Slack", out.length === 1 && out[0].title === "Rule" && /3 errors/.test(out[0].body) && out[0].severity === "warn" && out[0].link.view === "errors" && out[0].slack.state === "queued" && out[0].slack.channel === "#errs");
   ok("an alert that is not routed to Slack says so", createAlerts({ dir: tmp(), log }).evaluate(inp({ rules: [rule()] }))[0].slack.state === "off");
-  ok("it can be asked for what is recent, newest first", a1.recent().length === 1 && a1.recent(new Date(NOW + HR).toISOString()).length === 0);
-  a1.setSlack(out[0].id, { state: "sent" }); a1.flush();
+  a1.flush();
   const a2 = createAlerts({ dir, log });
-  ok("after a restart the alerts and their Slack state are still there", a2.recent().length === 1 && a2.recent()[0].slack.state === "sent");
-  ok("... and the cooldown is remembered, so the same alert is not raised again", a2.evaluate(inp({ now: NOW + 5 * MIN })).length === 0);
+  ok("after a restart the cooldown is remembered, so the same alert is not raised again", a2.evaluate(inp({ now: NOW + 5 * MIN })).length === 0);
   ok("the file is private", (fs.statSync(path.join(dir, "alerts-state.json")).mode & 0o077) === 0);
   const a3 = createAlerts({ dir: tmp(), log }); const bad = rule({ id: "bad", type: "spike", filter: null });
   ok("one rule that cannot be checked does not stop the others", a3.evaluate(inp({ rules: [Object.assign(bad, { filter: { cats: 5 } }), rule({ id: "good" })] })).some(a => a.ruleId === "good"));
-  ok("its status says when it last ran and what it holds", /^2026/.test(a1.status().lastRun) && a1.status().alerts === 1);
+  ok("its status says when it last ran and what it remembers", /^2026/.test(a1.status().lastRun) && a1.status().raisedLastRun === 1 && a1.status().cooldowns === 1);
 }
 
 console.log("\n" + pass + " passed, " + fail + " failed");
