@@ -1025,12 +1025,20 @@ function render(){
 // to find the next. One drawer, shared by all of them, means clicking anywhere else in the list just swaps what
 // it shows, nothing to scroll back to. How it behaves is in public/drawer-core.js; these are the only lines that
 // touch the page. Each kind registers itself next to its own list: drawer.register("user", {...}) and so on.
+let drawerHTML="";
 const drawer=SightlineDrawer.create({
   show(x){
     if(x.title!=null) $("#idTitle").textContent=x.title;
     if(x.sub!=null) $("#idSub").textContent=x.sub;
-    $("#idBody").innerHTML=x.body;
-    if(x.fresh){ $("#idBody").scrollTop=0; $("#itemDrawer").classList.add("open"); $("#itemDrawer").setAttribute("aria-hidden","false"); }
+    // a refresh that changes nothing touches nothing (what you selected, where you scrolled, the button you are on);
+    // one that does change something puts the focus back on the same button, found by its data-… attributes
+    if(x.fresh||x.body!==drawerHTML){
+      const body=$("#idBody"), a=document.activeElement, ids=!x.fresh&&a&&a!==body&&body.contains(a)? [...a.attributes].filter(y=>y.name.startsWith("data-")) : [];
+      body.innerHTML=drawerHTML=x.body;
+      const again=ids.length&&[...body.querySelectorAll(a.tagName)].find(e=>ids.every(y=>e.getAttribute(y.name)===y.value)); if(again) again.focus({preventScroll:true});
+      if(x.fresh) body.scrollTop=0;
+    }
+    if(x.fresh){ $("#itemDrawer").classList.add("open"); $("#itemDrawer").setAttribute("aria-hidden","false"); }
   },
   hide(){ $("#itemDrawer").classList.remove("open"); $("#itemDrawer").setAttribute("aria-hidden","true"); }
 });
@@ -1210,7 +1218,7 @@ function setUserSort(key){
   S.ushown=15; if(S.C) renderUsersTable(S.C);
 }
 function renderUsersTable(C){
-  const el=$("#userTbl"); if(!S.xshown) S.xshown=new Set(); if(!S.explain) S.explain=new Map();
+  const el=$("#userTbl"); if(!S.xshown){ S.xshown=new Set(); S.xfull=new Set(); } if(!S.explain) S.explain=new Map();
   // two modes: BROWSING (nothing typed: the list of people with assignment or provisioning errors) and SEARCHING
   // (something typed or looked up: only the search is shown, so two things never answer at once)
   const searching=!!((S.pq||"").trim()||S.lq); $("#usersCard").hidden=searching; $("#peopleBar").hidden=searching;
@@ -1225,41 +1233,36 @@ function renderUsersTable(C){
     const open=drawer.isOpen("user",u.key), apps=top(u.apps,3).map(x=>esc(x[0])).join(", ")||"—", r=top(u.reasons,1)[0];
     return '<tr class="urow'+(open?" open":"")+'" data-u="'+esc(u.key)+'" tabindex="0" role="button" aria-expanded="'+open+'"><td><span class="uchev" aria-hidden="true"></span>'+esc(u.user)+'</td><td><span class="pill f">'+u.n+'</span></td><td>'+apps+'</td><td>'+esc(r?normErr(r[0]).slice(0,160)+(normErr(r[0]).length>160?"…":""):"")+'</td><td>'+ago(S.ref-u.last)+'</td></tr>'; }).join("")+(users.length>15? '<tr class="umore"><td colspan="5">Showing '+Math.min(cap,users.length)+' of '+users.length+', '+(cap<users.length? '<button type="button" class="ghost" data-umore="1">Show '+Math.min(25,users.length-cap)+' more</button> ' : "")+(cap>15? '<button type="button" class="ghost" data-uless="1">Show fewer</button>' : "")+'</td></tr>' : "");
 }
-// Builds the drawer body for one person's errors, and (re)populates S.xerr (key = error index, since only one
-// person's errors are ever in the drawer at a time) so the explain/full-text/known-error/ask-Iris buttons can find them.
+// Builds the drawer body for one person's errors, and (re)fills S.xerr so its buttons can find the error they are about. An error is known by
+// errKey (its text and app), never by its place: the errors change places when their counts change. What is open (S.xshown: the explanation,
+// S.xfull: the full text) and the explanations themselves (S.explain) are kept by the same key.
 function userDrawerBody(u,C){
   const user=u.user, errs=userErrors(u,C); S.xerr=new Map();
-  const blocks=errs.map((x,ei)=>{ const key=String(ei); S.xerr.set(key,{...x,u:user,who:u.key}); const ek=errKey(x), shown=S.xshown.has(ek), long=x.norm.length>200;
-    return '<div class="xerr"><div class="rs"><b>'+fmtN(x.count)+'×</b> <span id="xr-'+key+'">'+esc(long? x.norm.slice(0,200)+"…" : x.norm)+'</span>'+(long?' <span class="lnk" data-full="'+key+'">Show full error</span>':"")+
+  const blocks=errs.map(x=>{ const ek=errKey(x), key=esc(ek), shown=S.xshown.has(ek), cut=x.norm.length>200&&!S.xfull.has(ek); S.xerr.set(ek,{...x,u:user});
+    return '<div class="xerr"><div class="rs"><b>'+fmtN(x.count)+'×</b> <span>'+esc(cut? x.norm.slice(0,200)+"…" : x.norm)+'</span>'+(cut?' <span class="lnk" data-full="'+key+'">Show full error</span>':"")+
       '<div class="gsub">'+esc(x.apps.join(", ")||"—")+(x.types.length?', <span class="mono">'+esc(x.types.join(", "))+'</span>':"")+'</div></div>'+
       '<div class="xbtn"><button class="ghost" data-explain="'+key+'">'+(shown?"Hide explanation":"What does this mean?")+'</button><button class="ghost" data-askerr="'+key+'">Ask Iris</button>'+(S.live&&S.policy.meta.canEdit? '<button class="ghost" data-knownerr="'+key+'" title="Mark errors like this as known and expected, for everyone">Mark as known</button>' : "")+'</div>'+
-      '<div class="xexp" id="xe-'+key+'"'+(shown?"":" hidden")+'>'+explHTML(S.explain.get(ek))+'</div></div>'; }).join("");
+      '<div class="xexp"'+(shown?"":" hidden")+'>'+explHTML(S.explain.get(ek))+'</div></div>'; }).join("");
   return {errs,html:'<div class="xhead"><button class="ghost" data-lookup="'+esc(user)+'">Open in User lookup</button></div>'+(blocks||'<div class="empty">No current assignment or provisioning errors for this person.</div>')};
 }
-function explainFirst(){                                      // the first look at someone: explain the most common error straight away
-  const x=S.xerr&&S.xerr.get("0"); if(!x) return; const ek=errKey(x); if(S.xshown.has(ek)) return;
-  S.xshown.add(ek); const el=$("#idBody").querySelector("#xe-0"), btn=$("#idBody").querySelector('[data-explain="0"]'); if(el) el.hidden=false; if(btn) btn.textContent="Hide explanation"; loadExplanation("0");
-}
-async function loadExplanation(key){
-  const x=S.xerr&&S.xerr.get(key); if(!x) return; const ek=errKey(x), owner=x.who;
-  const paint=()=>{ if(!drawer.isOpen("user",owner)) return; const el=$("#idBody").querySelector("#xe-"+key); if(el) el.innerHTML=explHTML(S.explain.get(ek)); };    // guarded: the drawer may have moved on to someone else by the time this resolves
-  const st=S.explain.get(ek); if(st&&(st.state==="done"||st.state==="loading")){ paint(); return; }
-  if(!S.assistant){ S.explain.set(ek,{state:"error",text:"The explanation needs the assistant, which is only available when the dashboard is connected to its backend with an Anthropic API key."}); paint(); return; }
-  S.explain.set(ek,{state:"loading"}); paint();
+// the first look at someone: explain the most common error straight away
+function explainFirst(){ const ek=S.xerr&&S.xerr.keys().next().value; if(ek!==undefined&&!S.xshown.has(ek)) explainToggle(ek); }
+async function loadExplanation(ek){
+  const x=S.xerr.get(ek), st=S.explain.get(ek); if(!x||(st&&(st.state==="done"||st.state==="loading"))) return;
+  const set=s=>{ S.explain.set(ek,s); drawer.refresh("user"); };      // whoever is open by then: someone else with the same error gets it too
+  if(!S.assistant){ set({state:"error",text:"The explanation needs the assistant, which is only available when the dashboard is connected to its backend with an Anthropic API key."}); return; }
+  set({state:"loading"});
   try{
     const r=await fetch("api/explain-error",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({reason:x.norm,apps:x.apps.slice(0,1),eventTypes:x.types.slice(0,1),count:x.count,people:1})});
     const j=await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error||("HTTP "+r.status));
-    S.explain.set(ek,{state:"done",text:j.text});
-  }catch(err){ S.explain.set(ek,{state:"error",text:"Couldn’t get an explanation ("+err.message+"). Click the button again to retry."}); }
-  paint();
+    set({state:"done",text:j.text});
+  }catch(err){ set({state:"error",text:"Couldn’t get an explanation ("+err.message+"). Click the button again to retry."}); }
 }
-async function explainToggle(key){
-  const x=S.xerr.get(key); if(!x) return; const ek=errKey(x), root=$("#idBody");
-  const el=root.querySelector("#xe-"+key), btn=root.querySelector('[data-explain="'+key+'"]'), st=S.explain.get(ek);
-  if(S.xshown.has(ek)&&(!st||st.state!=="error")){ S.xshown.delete(ek); if(el) el.hidden=true; if(btn) btn.textContent="What does this mean?"; return; }
-  if(st&&st.state==="error") S.explain.delete(ek);     // retry after a failure
-  S.xshown.add(ek); if(el) el.hidden=false; if(btn) btn.textContent="Hide explanation";
-  await loadExplanation(key);
+function explainToggle(ek){
+  const st=S.explain.get(ek), failed=st&&st.state==="error";
+  if(S.xshown.has(ek)&&!failed) S.xshown.delete(ek);
+  else { if(failed) S.explain.delete(ek); S.xshown.add(ek); loadExplanation(ek); }     // a click after a failure tries again
+  drawer.refresh("user");
 }
 $("#userTbl").addEventListener("click",ev=>{
   const sh=ev.target.closest("th[data-usort]"); if(sh){ setUserSort(sh.dataset.usort); return; }
@@ -1271,7 +1274,7 @@ $("#userTbl").addEventListener("keydown",ev=>{ if((ev.key==="Enter"||ev.key===" 
   if((ev.key==="Enter"||ev.key===" ")&&ev.target.matches&&ev.target.matches("tr.urow")){ ev.preventDefault(); drawer.open("user",ev.target.dataset.u); } });
 function userDrawerClick(ev){
   const ex=ev.target.closest("[data-explain]"); if(ex){ explainToggle(ex.dataset.explain); return; }
-  const fu=ev.target.closest("[data-full]"); if(fu){ const x=S.xerr.get(fu.dataset.full), sp=$("#idBody").querySelector("#xr-"+fu.dataset.full); if(x&&sp){ sp.textContent=x.norm; fu.remove(); } return; }
+  const fu=ev.target.closest("[data-full]"); if(fu){ S.xfull.add(fu.dataset.full); drawer.refresh("user"); return; }
   const kn=ev.target.closest("[data-knownerr]"); if(kn){ const x=S.xerr.get(kn.dataset.knownerr); if(x) openSuppressEditor({match:{include:phraseFromNorm(x.norm),apps:x.apps.slice(0,1),eventType:(x.types||[])[0]||""}}); return; }
   const ak=ev.target.closest("[data-askerr]"); if(ak){ const x=S.xerr.get(ak.dataset.askerr); if(x){ const ev=S.events.filter(e=>isFail(e)&&V.personOf(e)===localPart(x.u)&&normErr(reasonOf(e))===x.norm).sort((a,b)=>ts(b)-ts(a))[0];
     if(ev){ const b=eventBrief(ev); ask(b.text,{focus:true,show:b.show}); }

@@ -38,7 +38,7 @@ console.log("\n--- one place for the panel ---");
 { const html = fs.readFileSync(path.join(__dirname, "../public/index.html"), "utf8"), page = html.match(/<script>([\s\S]*)<\/script>/)[1], file = fs.readFileSync(path.join(__dirname, "../public/drawer-core.js"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
   ok("the page loads it", /<script src="drawer-core.js"><\/script>/.test(html));
   ok("what is open is known in one place only (no S.idKind / S.idKey in the page)", !/idKind|idKey/.test(page));
-  ok("only the panel's own few lines write into it", (page.match(/\$\("#idBody"\)\.innerHTML\s*=/g) || []).length === 1 && (page.match(/\$\("#idTitle"\)/g) || []).length === 1);
+  ok("only the panel's own few lines touch what is in it: everything else changes what is known, then calls refresh", (page.match(/#idBody/g) || []).length === 1 && (page.match(/#idTitle/g) || []).length === 1);
   ok("one click listener on the panel, not one per kind", (page.match(/\$\("#itemDrawer"\)\.addEventListener\("click"/g) || []).length === 1);
   for (const k of ["user", "app", "device", "spray", "compromise"]) ok("'" + k + "' is registered", page.includes('drawer.register("' + k + '"'));
   ok("drawer-core.js has no page, network or storage of its own", !/\bS\.|\bdocument\.|\bwindow\.|fetch\(|localStorage/.test(file)); }

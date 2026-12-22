@@ -100,6 +100,26 @@ const TESTS = {
     await row(sp, "jo@example.com").click(); s.w.compromised = []; s.w.spray = []; await again(); p = await panel(sp); ok("... also when the new scan found nothing at all", p && p.title === "jo@example.com" && /not in the latest scan/i.test(p.body), p);
     ok("no errors in the page (security)", s.errors.length === 0, s.errors); await s.close();
   },
+  async "it keeps your place"() {
+    const waiting = {}, w = Object.assign(world(), { explain: b => new Promise(r => { waiting[b.reason] = () => r("About: " + b.reason); }) });
+    const t = await open({ world: w, view: "people", height: 420 }), { page } = t; await page.waitForSelector("#userTbl tr.urow");
+    const block = text => page.locator("#idBody .xerr", { hasText: text }).first(), said = async text => (await block(text).locator(".xexp").evaluate(e => e.hidden ? "" : e.textContent.trim()));
+    const focus = () => page.evaluate(() => { const a = document.activeElement; return a.closest("#idBody") ? a.textContent.trim() + " / " + a.closest(".xerr").querySelector(".rs span").textContent.slice(0, 12) : a.tagName; });
+    await row(page, "sam@").click(); await settle(page); ok("(the most common error comes first, and its explanation is on its way)", /Asking/.test(await said("Insufficient")));
+    // meanwhile the other error becomes the most common one, so the two swap places
+    for (let i = 0; i < 4; i++) w.events.push(fail(1 + i / 10, "sam@example.com", "Zoom", LONG)); await t.refresh(); waiting["Insufficient licenses available"](); await settle(page);
+    ok("an explanation lands under its own error, also when the errors changed places meanwhile", /About: Insufficient/.test(await said("Insufficient")) && await said("could not update") === "", [await said("Insufficient"), await said("could not update")]);
+    await block("could not update").locator("[data-full]").click(); const full = () => block("could not update").locator(".rs span").first().evaluate(e => e.textContent.length); const n0 = await full(); await t.refresh();
+    ok("'Show full error' stays open after a refresh", n0 === LONG.length && await full() === n0, [n0, await full()]);
+    await block("Insufficient").locator("[data-askerr]").focus(); const f0 = await focus(); await t.refresh(); ok("the button you were on keeps the focus when nothing changed", f0 === "Ask Iris / Insufficient" && await focus() === f0, [f0, await focus()]);
+    for (let i = 0; i < 9; i++) w.events.push(fail(1 + i / 10, "sam@example.com", "Box", "Insufficient licenses available")); await t.refresh(); ok("... and also when the errors changed places", await focus() === f0, await focus());
+    const top0 = await page.locator("#idBody").evaluate(e => { e.scrollTop = 40; return e.scrollTop; }); w.events.push(fail(0.5, "sam@example.com", "Box", "Insufficient licenses available")); await t.refresh(); const top1 = await page.locator("#idBody").evaluate(e => e.scrollTop); ok("the panel stays scrolled where you were", top0 === 40 && top1 === top0, [top0, top1]);
+    await page.evaluate(() => { const r = document.createRange(); r.selectNodeContents(document.querySelector("#idBody .rs span")); getSelection().removeAllRanges(); getSelection().addRange(r); }); await t.refresh(); ok("text you selected (to copy it) stays selected when nothing changed", /Insufficient/.test(await page.evaluate(() => String(getSelection()))));
+    // two people with the same error: the second is opened while the explanation is still on its way for the first
+    w.events.push(fail(2, "kim@example.com", "Figma", "Token expired")); await t.refresh(); await row(page, "ali@").click(); await settle(page); await row(page, "kim@").click(); await settle(page); waiting["Token expired"](); await settle(page);
+    ok("someone else with the same error gets the explanation too, as soon as it is there", /About: Token/.test(await said("Token expired")), await said("Token expired"));
+    ok("no errors in the page", t.errors.length === 0, t.errors); await t.close();
+  },
   async "Iris next to it"() {
     const t = await open({ world: world(), view: "people" }), { page } = t; await page.waitForSelector("#userTbl tr.urow");
     // how much of Iris the panel covers, and what is really on top in the middle of each
