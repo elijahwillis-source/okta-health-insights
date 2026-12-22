@@ -2,7 +2,7 @@
 /**
  * Iris, the assistant: her instructions, her tools, and the loop that talks to Claude.
  *
- *   createClaude({ key, url, model })   the one phone line to the Anthropic Messages API: claude({ system, tools, messages, maxTokens }) -> the reply.
+ *   createClaude({ key, url, model, log })   the one phone line to the Anthropic Messages API: claude({ system, tools, messages, maxTokens }) -> the reply.
  *                                       null when there is no key. Tests pass a scripted function instead
  *   createTools(d)                      her tools. One card each: { name, description, input_schema, run(input, { windowMs }), focus }.
  *                                       focus: true = may also be used when explaining ONE event (the Explain buttons). To add a tool, add a card
@@ -57,17 +57,37 @@ Answer in exactly this shape, in plain words, under 180 words, with no preamble 
 Be honest about what you cannot know from the message alone: say what to check instead of guessing. Placeholders like <id> stand for ids that were removed.`;
 
 /* ------------------------------------------------------ the line to Claude */
-function createClaude({ key, url, model, fetch = globalThis.fetch }) {
+// A hiccup (Claude is busy, broken for a moment, or cannot be reached) is tried again twice, after a short pause or the one Claude asks for. A real
+// mistake (a wrong key, a bad request) is not. One reply never takes longer than TIME_LIMIT_MS, tries and pauses included.
+const TIME_LIMIT_MS = 120000, PAUSES_MS = [1000, 3000], LONGEST_PAUSE_MS = 15000;
+const BUSY = "Claude is busy right now, try again in a minute", UNREACHABLE = "I could not reach Claude, try again in a minute", TOO_SLOW = "Claude took too long to answer, try again or ask something narrower";
+function createClaude({ key, url, model, log = () => {}, fetch = globalThis.fetch, sleep = ms => new Promise(r => setTimeout(r, ms)), timeoutMs = TIME_LIMIT_MS }) {
   if (!key) return null;
+
+  // one try: { data }, or { error, again, wait }: what to tell the person, whether trying again can help, and how long Claude asked us to wait
+  async function once(body, signal) {
+    let r, data;
+    try {
+      r = await fetch(url + "/v1/messages", { method: "POST", headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" }, body, signal });
+      data = await r.json().catch(err => { if (r.ok || signal.aborted) throw err; return {}; });       // an error page that is not JSON is still an answer
+    } catch (err) {
+      return signal.aborted ? { error: TOO_SLOW, detail: "no answer in time" } : { error: UNREACHABLE, detail: String(err.message || err).slice(0, 200), again: true };
+    }
+    if (r.ok) return { data };
+    const said = String(data.error && data.error.message || r.status), busy = r.status === 429 || r.status === 529;
+    return { error: busy ? BUSY : "Anthropic API error: " + said, detail: r.status + " " + said.slice(0, 200), again: busy || r.status >= 500, wait: busy ? 1000 * +r.headers.get("retry-after") || 0 : 0 };
+  }
+
   return async function claude({ system, tools, messages, maxTokens }) {
-    const r = await fetch(url + "/v1/messages", {
-      method: "POST",
-      headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-      body: JSON.stringify({ model, max_tokens: maxTokens, system, tools, messages })
-    });
-    const data = await r.json().catch(() => ({}));
-    if (!r.ok) throw problem(502, "Anthropic API error: " + (data.error && data.error.message || r.status));
-    return data;
+    const body = JSON.stringify({ model, max_tokens: maxTokens, system, tools, messages }), signal = AbortSignal.timeout(timeoutMs), end = Date.now() + timeoutMs;
+    for (let i = 0; ; i++) {
+      const t = await once(body, signal);
+      if (t.data) return t.data;
+      const pause = Math.max(t.wait || 0, PAUSES_MS[i] || 0), retry = t.again && i < PAUSES_MS.length && pause <= LONGEST_PAUSE_MS && Date.now() + pause < end;
+      log("Claude did not answer (try " + (i + 1) + "): " + t.detail + (retry ? "; trying again in " + pause / 1000 + " s" : ""));
+      if (!retry) throw problem(502, t.error);
+      await sleep(pause);
+    }
   };
 }
 
@@ -293,6 +313,9 @@ function createTools(d) {
 function createIris({ claude, tools, log }) {
   const needClaude = () => { if (!claude) throw problem(503, "Assistant is not configured (ANTHROPIC_API_KEY is not set)."); };
 
+  // Claude refused on safety grounds. Asking again would get the same answer, and anything already written is only half a thought, so it is not shown
+  const declined = data => log("Claude declined to answer; category=" + ((data.stop_details && data.stop_details.category) || "none"));
+
   // one tool request from Claude. Whatever goes wrong is an answer she can read, never the end of the chat
   async function runTool(call, { focus, windowMs }) {
     const t = tools.find(x => x.name === call.name);
@@ -327,6 +350,7 @@ function createIris({ claude, tools, log }) {
         msgs.push({ role: "user", content: results });
         continue;
       }
+      if (data.stop_reason === "refusal") { declined(data); return "Claude declined to answer this one, so I can't help with it the way it was asked. Try wording it differently, or ask about one app, error or person."; }
       const text = textOf(data);
       if (data.stop_reason === "pause_turn") { msgs.push({ role: "assistant", content: data.content }); continue; }
       if (text) return text + (data.stop_reason === "max_tokens" ? "\n\n(The answer was cut off. Ask me to continue.)" : "");
@@ -360,6 +384,7 @@ function createIris({ claude, tools, log }) {
     const content = `Error text: "${reason}"\n` + (apps.length ? `App: ${apps.join(", ")}\n` : "") + (types.length ? `System Log event type: ${types.join(", ")}\n` : "") +
       (count ? `Seen ${count} time${count === 1 ? "" : "s"}${people ? `, affecting ${people} ${people === 1 ? "person" : "people"}` : ""}, recently.\n` : "") + "Explain this error and how to fix it.";
     const data = await claude({ system: EXPLAIN_SYSTEM, messages: [{ role: "user", content }], maxTokens: EXPLAIN_TOKENS });
+    if (data.stop_reason === "refusal") { declined(data); throw problem(502, "Claude declined to explain this error"); }
     const text = textOf(data);
     if (!text) throw problem(502, "The assistant returned no explanation. Try again.");
     if (data.stop_reason === "max_tokens") return { text: text + "\n\n(This explanation was cut off.)", cached: false };   // not remembered: the next person gets a fresh try

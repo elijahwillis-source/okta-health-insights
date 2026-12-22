@@ -108,6 +108,38 @@ const tool = (name, w) => createTools(world(w)).find(t => t.name === name);
     ok("an error says what Claude said (502), or the code when it said nothing readable", a.status === 502 && a.message === "Anthropic API error: bad thing" && b.message === "Anthropic API error: 404");
     ok("... and never holds the key", !/k3y/.test(a.message + a.stack + b.message)); }
 
+  console.log("\n--- hiccups ---");
+  { // a phone line that plays a list: a number is an HTTP error with that status, a string is a broken connection, an object is a reply
+    const line = (list, more) => { const waits = [], logs = []; let i = 0;
+      const fetch = async () => { const x = list[Math.min(i++, list.length - 1)]; if (typeof x === "string") throw new TypeError(x);
+        const status = typeof x === "number" ? x : x.status || 200, headers = { get: k => (k === "retry-after" && x.after) || null };
+        return { ok: status < 300, status, headers, json: async () => { if (x.torn) throw new TypeError("terminated"); return status < 300 ? x : { error: { message: "detail " + status } }; } }; };
+      const claude = createClaude(Object.assign({ key: "k3y", url: "x", model: "m", fetch, sleep: async ms => { waits.push(ms); }, log: (...a) => logs.push(a.join(" ")) }, more));
+      return { ask: () => claude({ messages: [], maxTokens: 9 }), waits, logs, calls: () => i }; };
+    const good = say("hi");
+    for (const [what, first] of [["busy (529)", 529], ["asking us to slow down (429)", 429], ["broken for a moment (500)", 500], ["unreachable for a moment", "fetch failed"], ["cut off while answering", { torn: true }]]) {
+      const l = line([first, good]), r = await l.ask(); ok("Claude is " + what + ": she waits a little and tries again", r === good && l.calls() === 2 && l.waits.length === 1 && l.waits[0] >= 500 && l.waits[0] <= 5000); }
+    { const l = line([529]), e = await thrown(l.ask);
+      ok("still busy after two more tries: she stops and says so plainly", l.calls() === 3 && l.waits[1] > l.waits[0] && e.status === 502 && /busy right now/.test(e.message), e.message);
+      ok("... with the details in the log, and never the key", l.logs.some(x => /529/.test(x) && /detail 529/.test(x)) && !/k3y/.test(l.logs.join() + e.message)); }
+    { const l = line(["fetch failed"]), e = await thrown(l.ask); ok("still unreachable: she says that instead", l.calls() === 3 && e.status === 502 && /could not reach Claude/i.test(e.message), e.message); }
+    { const l = line([500]), e = await thrown(l.ask); ok("still broken: she passes on what Claude said", l.calls() === 3 && e.message === "Anthropic API error: detail 500", e.message); }
+    for (const s of [400, 401, 404]) { const l = line([s, good]), e = await thrown(l.ask); ok("a real mistake (" + s + ") is not tried again", l.calls() === 1 && e.message === "Anthropic API error: detail " + s); }
+    { const l = line([{ status: 429, after: "7" }, good]); await l.ask(); ok("when Claude says how long to wait, she waits that long", l.waits[0] === 7000, l.waits); }
+    { const l = line([{ status: 429, after: "90" }, good]), e = await thrown(l.ask); ok("... unless that is too long to keep someone waiting", l.calls() === 1 && /busy right now/.test(e.message)); }
+    { let n = 0; const stuck = (u, init) => new Promise((yes, no) => { n++; const t = setTimeout(yes, 5000); init.signal.addEventListener("abort", () => { clearTimeout(t); no(init.signal.reason); }); });
+      const t0 = Date.now(), e = await thrown(() => createClaude({ key: "k", url: "x", model: "m", fetch: stuck, sleep: async () => {}, timeoutMs: 80 })({ messages: [] }));
+      ok("no answer at all: she gives up at the time limit, once, and says it took too long", n === 1 && Date.now() - t0 < 2000 && e.status === 502 && /took too long/.test(e.message), e && e.message); }
+    { const slow = (u, init) => Promise.resolve({ ok: true, status: 200, headers: { get: () => null }, json: () => new Promise((yes, no) => { const t = setTimeout(yes, 5000); init.signal.addEventListener("abort", () => { clearTimeout(t); no(init.signal.reason); }); }) });
+      const e = await thrown(() => createClaude({ key: "k", url: "x", model: "m", fetch: slow, sleep: async () => {}, timeoutMs: 80 })({ messages: [] }));
+      ok("... also when the answer starts and then stalls", e && /took too long/.test(e.message), e && e.message); }
+    ok("the time limit is two minutes", /TIME_LIMIT_MS = 120000\b/.test(fs.readFileSync(path.join(__dirname, "..", "iris.js"), "utf8"))); }
+  { const logs = [], s = script({ stop_reason: "refusal", stop_details: { type: "refusal", category: "cyber" }, content: [{ type: "text", text: "Half a thou" }] }, say("no")), r = await make(s, [], logs).chat(ask("go"));
+    ok("a declined question is said plainly: no second try, no half answer", s.seen.length === 1 && /declined/.test(r) && !/Half a thou/.test(r), r);
+    ok("... and logged with the kind of refusal", logs.length === 1 && /declined/.test(logs[0]) && /cyber/.test(logs[0]));
+    const s2 = script({ stop_reason: "refusal", content: [] }, say("Fine.")), iris = make(s2), e = await thrown(() => iris.explain({ reason: "abc" })), again = await iris.explain({ reason: "abc" });
+    ok("a declined explanation says so too, and is not remembered", e && e.status === 502 && /declined/.test(e.message) && again.text === "Fine." && again.cached === false, e && e.message); }
+
   console.log("\n--- her tools ---");
   { const tools = createTools(world());
     ok("every tool is one complete card", tools.length === 7 && tools.every(t => t.name && t.description.length > 40 && t.input_schema.type === "object" && typeof t.run === "function"));

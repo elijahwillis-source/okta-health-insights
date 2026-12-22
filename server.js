@@ -335,7 +335,7 @@ function noteApp(e) {
 const { createIris, createTools, createClaude } = require("./iris.js");
 const irisTools = createTools({ events: () => state.events, apps: () => state.apps, appsSeen: () => state.appSeen.values(), searchUser: userSearchCached, searchApp: appSearchCached, sweep: suspiciousActivitySearch,
   googleEvents: () => google.events({}), approvals: () => policy.approvals(), supOf, osctrl });
-const iris = createIris({ claude: createClaude({ key: cfg.anthropicKey, url: cfg.anthropicUrl, model: cfg.model }), tools: irisTools, log });
+const iris = createIris({ claude: createClaude({ key: cfg.anthropicKey, url: cfg.anthropicUrl, model: cfg.model, log }), tools: irisTools, log });
 
 /* ------------------------------------------------------------- diagnostics */
 function diagnostics() {

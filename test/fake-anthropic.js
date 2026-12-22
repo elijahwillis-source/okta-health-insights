@@ -15,7 +15,10 @@ http.createServer((q, r) => {
     const first = JSON.stringify(j.messages[0]);
     const lastIsToolResult = Array.isArray(last.content) && last.content[0] && last.content[0].type === "tool_result";
     const lastIsNudge = typeof last.content === "string" && last.content.includes("Please answer now");
+    if (first.includes("busy-once") && !global.__busy) { global.__busy = true; r.writeHead(529, { "content-type": "application/json" }); return r.end(JSON.stringify({ type: "error", error: { type: "overloaded_error", message: "Overloaded" } })); }
     r.writeHead(200, { "content-type": "application/json" });
+    if (first.includes("busy-once")) return r.end(JSON.stringify({ stop_reason: "end_turn", content: [{ type: "text", text: "ANSWERED AFTER BUSY" }] }));
+    if (first.includes("decline-me")) return r.end(JSON.stringify({ stop_reason: "refusal", stop_details: { type: "refusal", category: "cyber" }, content: [] }));
     if (typeof j.system === "string" && j.system.includes("explaining ONE error") && !first.includes("EXPLAIN-TEST")) {
       global.__x = (global.__x || 0) + 1; const t = (/Error text: "([^"]*)"/.exec(String(j.messages[0].content)) || [, "?"])[1];
       return r.end(JSON.stringify({ stop_reason: "end_turn", content: [{ type: "text", text: "**What it means**: Fake explanation #" + global.__x + " for: " + t.slice(0, 70) + "\n**Likely causes**:\n- The target app rejected the request\n- A mapping is out of date\n**How to fix**:\n1. Open Applications > Applications > [app] > Provisioning\n2. Retry the push for the person\n**How to confirm**: the System Log event shows SUCCESS." }] }));

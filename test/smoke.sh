@@ -91,6 +91,8 @@ chat() { curl -s $A -XPOST localhost:8099/api/chat -H 'content-type: application
 check "assistant recovers from an empty reply"   "RECOVERED" "$(chat empty-reply)"
 check "assistant flags a cut-off answer"         "cut off" "$(chat cutoff)"
 check "assistant explains a persistent empty reply" "empty reply (stop reason: end_turn)" "$(chat always-empty)"
+check "assistant tries again when Claude is busy for a moment" "ANSWERED AFTER BUSY" "$(chat busy-once)"
+check "assistant says plainly when Claude declines"  "Claude declined to answer" "$(chat decline-me)"
 check "chat rejects bad history"   400 "$(code $A -XPOST localhost:8099/api/chat -H 'content-type: application/json' -d '{"messages":[{"role":"assistant","content":"x"}]}')"
 check "unknown route -> 404"       404 "$(code $A localhost:8099/nope)"
 
