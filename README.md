@@ -204,7 +204,7 @@ Rules live on the Alerts page. There are three kinds:
 
 There are no starter alerts: **New alert** asks what you want to be told about (too many errors, a new kind of error, an app going silent, Google app activity, or sign-ins from certain places), and you can edit, switch off or delete each one. On the Errors page, "Create an alert from this" turns the current filter into a rule.
 
-**Where alerts are checked.** Once an admin has **published** the alerts for everyone (the Alerts page offers it, and so does the Slack page), the **server** checks them around the clock, about every 30 seconds and after every poll of Okta, so they fire with nobody looking at the page, once for everyone. The checks are the same code the page uses (`public/alerts-core.js`, loaded by the page and required by the server), so the two can never disagree. The server keeps what it has already raised (`DATA_DIR/alerts-state.json`), so a restart does not repeat an alert. Known-error rules hide errors from the count on the server just as on the page. Two checks stay quiet while old history is still loading (a new kind of error, a silent app), and "silent" is judged with `SILENT_AFTER_DAYS` (7 by default); the "App silent after" choice on the Apps page only changes your own screen.
+**Where alerts are checked.** Once an admin has **published** the alerts for everyone (the Alerts page offers it, and so does the Slack page), the **server** checks them around the clock, about every 30 seconds and after every poll of Okta, so they fire with nobody looking at the page, once for everyone. The checks are the same code the page uses (`public/alerts-core.js`, loaded by the page and required by the server), so the two can never disagree. The server remembers what already fired (`DATA_DIR/alerts-state.json`), so a restart does not repeat an alert, and keeps the alerts themselves in one list with the location alerts (`DATA_DIR/outbox.json`, 500 of each kind). Known-error rules hide errors from the count on the server just as on the page. Two checks stay quiet while old history is still loading (a new kind of error, a silent app), and "silent" is judged with `SILENT_AFTER_DAYS` (7 by default); the "App silent after" choice on the Apps page only changes your own screen.
 
 A firing becomes a notification in the bell (with an unread count, also shown on the Alerts menu item), a pop-up for new ones, and an entry in the Alerts feed with View (opens the matching errors), Explain (asks Iris) and Dismiss. A cooldown per alert stops the same alert repeating. The page does not check shared alerts itself, so nobody sees one twice; it fetches what the server raised (`GET /api/alerts/feed`). Which alerts are also posted to Slack, and to which channel, is chosen under Integrations, Slack, Alert routing (the setting is saved on the alert, with a reason, and audited).
 
@@ -230,7 +230,16 @@ A rule says what to watch for (successful sign-ins, failed sign-ins, invalid pas
 3. Set `SLACK_BOT_TOKEN` and `SLACK_CHANNEL` (for example `#it-alerts`) where Sightline runs, and redeploy. A private channel needs `/invite @Sightline` in it first.
 4. Click **Send a test message**, then choose which alerts go to it under **Alert routing**.
 
-Messages show who, where, what, when, the IP address (`SLACK_SHOW_IP=false` hides it), and a link back. Names, cities and reasons come from outside, so they are escaped: a name like `<!channel>` cannot ping anyone. At most `SLACK_MAX_PER_MINUTE` (20) are posted one by one; a burst beyond that is summed up in one message. If Slack refuses a message the alert is still raised in the app, the alert says why in plain words, and the Alerts page shows the last Slack problem. The token is only ever read from the environment: no page or API answer contains it.
+Messages show who, where, what, when, the IP address (`SLACK_SHOW_IP=false` hides it), and a link back. Names, cities and reasons come from outside, so they are escaped: a name like `<!channel>` cannot ping anyone.
+
+What happens to a message once an alert is raised:
+
+- **Serious ones first.** At most `SLACK_MAX_PER_MINUTE` (20) are posted one by one. High alerts have a limit of their own, just as large, and go before the others. A burst beyond that goes into one message in the same channel, which names the alerts, the serious ones first.
+- **It keeps trying.** When Slack is away or broken, a message waits and is tried again for up to six hours, also after a restart or redeploy. A message that is more than ten minutes late says so. If Slack does not confirm a message within 30 seconds, it is sent again a little later: now and then that means the same alert twice, which is better than never.
+- **A channel that does not work** (renamed, archived, or private without an invite) does not take its alerts down silently: the default channel gets a short notice, at most once an hour, that says where and why, but not who or what.
+- **You can see it.** On the Alerts page each alert that goes to Slack says whether it was posted, is waiting, or was not posted and why. The Slack page counts what is waiting. The alert itself is always raised in the app, whatever Slack does.
+
+The token is only ever read from the environment: no page or API answer contains it.
 
 ## Google Workspace OAuth (which apps people connected to their Google accounts)
 

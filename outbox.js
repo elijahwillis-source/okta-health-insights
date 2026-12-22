@@ -141,7 +141,7 @@ function createOutbox({ dir, log, slack, record, clock = realClock }) {
 
   function failed(a, error, hint) {
     a.slack = { state: "failed", channel: a.slack.channel, error, hint }; counts.failed++; log("Slack: a message was not delivered (" + error + ")");
-    if (clock.now() - lastFailRecorded > MIN) { lastFailRecorded = clock.now(); record({ cat: "alerts", action: "alert.slack.failed", ok: false, target: a.ruleName, detail: "Slack did not accept the message: " + error }); }
+    if (clock.now() - lastFailRecorded > MIN) { lastFailRecorded = clock.now(); record({ cat: "alerts", action: "alert.slack.failed", ok: false, target: a.ruleName, detail: "The message was not posted to Slack: " + error }); }
   }
 
   // messages that were still waiting when Sightline stopped go out now

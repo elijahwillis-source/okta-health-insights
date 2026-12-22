@@ -95,6 +95,8 @@ const soon = async (cond, ms = 3000) => { const t = Date.now(); while (!cond() &
     }
     const g = world({ answer: () => DOWN }), d = g.alert(); g.box.raise([d]); await g.run(6 * HR - MIN); const still = g.state(d.id).state; await g.run(2 * MIN);
     ok("after six hours it stops trying, and says so", still === "queued" && g.state(d.id).state === "failed" && g.state(d.id).error === "network_error" && /stopped trying after 6 hours/.test(g.state(d.id).hint));
+    let arrives; const m = world({ answer: (b, n, t) => t < edge ? DOWN : new Promise(r => { arrives = r; }) }), edge = m.clock.now() + 6 * HR - 6 * MIN, f = m.alert(); m.box.raise([f]); await m.run(6 * HR + MIN); const mid = m.state(f.id).state; arrives(OK); await m.run(SEC);
+    ok("a message that is on its way at that very moment is not given up", mid === "queued" && m.state(f.id).state === "sent" && !m.audit.some(r => r.action === "alert.slack.failed"));
     const n = g.calls.length; await g.run(3 * HR); ok("... for good", g.calls.length === n && g.audit.some(r => r.action === "alert.slack.failed"));
   }
 
@@ -129,7 +131,7 @@ const soon = async (cond, ms = 3000) => { const t = Date.now(); while (!cond() &
     const dir = tmp(), clock = pretendClock(), old = world({ clock }).alert(); await clock.run(9 * HR); put(dir, "outbox.json", { alerts: [old] });
     const w3 = world({ dir, clock }); await w3.run(HR); ok("one that waited longer than six hours is not posted any more, and says so", w3.calls.length === 0 && w3.state(old.id).state === "failed" && /after 6 hours/.test(w3.state(old.id).hint));
     let answer; const w4 = world({ answer: () => new Promise(r => { answer = r; }) }), c = w4.alert(), d = w4.alert(); w4.box.raise([c, d]); await w4.run(SEC);
-    let closed = false; const bye = w4.box.close(5000).then(() => { closed = true; }); await w4.run(SEC); const early = closed; answer(OK); await w4.run(SEC); await bye;
+    let closed = false; const bye = w4.box.close(5000).then(() => { closed = true; }); await w4.run(SEC); const early = closed; answer(OK); await w4.run(MIN); await bye;
     ok("stopping waits a moment for the answer to a message that is on its way, so it is not posted again", !early && closed && read(w4.dir).alerts.find(x => x.id === c.id).slack.state === "sent");
     ok("... starts no new one, and keeps the rest for after the restart", w4.calls.length === 1 && read(w4.dir).alerts.find(x => x.id === d.id).slack.state === "queued");
     const w5 = world({ answer: () => new Promise(() => {}) }); w5.box.raise([w5.alert()]); await w5.run(SEC); let gone = false; w5.box.close(5000).then(() => { gone = true; }); await w5.run(4 * SEC); const no5 = gone; await w5.run(2 * SEC);
