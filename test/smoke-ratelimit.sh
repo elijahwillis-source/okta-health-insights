@@ -10,7 +10,7 @@ jq_() { node -pe "const j=JSON.parse(require('fs').readFileSync(0));$1"; }
 
 echo "--- the pacing logic itself ---"
 U=$(OKTA_ORG_URL=http://localhost:1 OKTA_API_TOKEN=t OKTA_MAX_RPM=30 node -e '
-const {pacing}=require("./server.js"); const {rl,gate,noteHeaders,note429,rateStatus,cfg}=pacing; const out={};
+const cfg={orgUrl:"http://localhost:1",apiToken:"t",rpm:+process.env.OKTA_MAX_RPM}; const okta=require("./okta.js").createOkta(cfg); const {rl,gate,noteHeaders,note429}=okta._pacing, rateStatus=okta.rateStatus; const out={};
 const pending=async p=>{ const r=await Promise.race([p.then(()=>"done"),new Promise(r=>setTimeout(()=>r("waiting"),250))]); return r; };
 (async()=>{
   const now=Date.now(); rl.sent=Array.from({length:30},(_,i)=>now-10000+i);              // 30 requests in the last 10 s: the budget is spent
