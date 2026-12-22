@@ -34,6 +34,7 @@ const tool = (name, w) => createTools(world(w)).find(t => t.name === name);
   console.log("--- the loop ---");
   { const s = script(say("Hello.")), r = await make(s).chat(ask("hi", { summary: { failures: 3 } }));
     ok("a plain answer comes straight back", r === "Hello." && s.seen.length === 1);
+    ok("... with room for a full answer: the limit covers Claude's thinking as well as the words", s.seen[0].maxTokens === 8000, s.seen[0].maxTokens);
     ok("... and she was given her instructions and the dashboard summary", s.seen[0].system.startsWith(SYSTEM) && s.seen[0].system.includes('{"failures":3}') && !s.seen[0].system.includes("FOCUS MODE")); }
   { const s = script(use(["a", { x: 1 }], ["b"]), say("done")), got = [];
     const r = await make(s, [card("a", async (i, c) => { got.push(i, c); return { from: "a" }; }), card("b", () => ({ from: "b" }))]).chat(ask("go", { windowMs: 5000 }));
@@ -55,6 +56,8 @@ const tool = (name, w) => createTools(world(w)).find(t => t.name === name);
     ok("... never sending back a tool request that was not answered", !JSON.stringify(s.seen[1].messages).includes("tool_use")); }
   { const s = script({ stop_reason: "end_turn", content: [] }), r = await make(s).chat(ask("go"));
     ok("empty twice: she says so instead of showing a blank", s.seen.length === 2 && r.startsWith("The assistant returned an empty reply (stop reason: end_turn)")); }
+  { const ran = [], s = script({ stop_reason: "max_tokens", content: [{ type: "tool_use", id: "t", name: "a", input: {} }] }, say("ok")); await make(s, [card("a", () => { ran.push(1); return {}; })]).chat(ask("go"));
+    ok("a tool request that was cut off half way is not run", ran.length === 0); }
   { const r = await make(script(say("Half an ans", "max_tokens"))).chat(ask("go"));
     ok("an answer that ran out of room says it was cut off", r.startsWith("Half an ans") && r.includes("cut off")); }
 
@@ -84,9 +87,12 @@ const tool = (name, w) => createTools(world(w)).find(t => t.name === name);
   { const s = script(say("Because.")), iris = make(s), q = { reason: " Failed   to update password ", apps: ["Box", "b", "c", "d"], eventTypes: ["app.push"], count: 51, people: 3 };
     const a = await iris.explain(q), b = await iris.explain(Object.assign({}, q, { reason: "failed to update PASSWORD", count: 2 })), c = await iris.explain({ reason: "another error" });
     ok("the question holds the error, at most three apps, and how often it was seen", s.seen[0].system === EXPLAIN_SYSTEM && s.seen[0].tools === undefined && /"Failed to update password"\nApp: Box, b, c\nSystem Log event type: app\.push\nSeen 51 times, affecting 3 people/.test(s.seen[0].messages[0].content), s.seen[0].messages[0].content);
+    ok("an explanation has room for thinking too", s.seen[0].maxTokens === 4000, s.seen[0].maxTokens);
     ok("the same error is explained once, then remembered", a.text === "Because." && a.cached === false && b.cached === true && c.cached === false && s.seen.length === 2); }
   { const s = script({ stop_reason: "end_turn", content: [] }, say("ok")), iris = make(s), e = await thrown(() => iris.explain({ reason: "abc" })), again = await iris.explain({ reason: "abc" });
     ok("an empty explanation is an error (502) and is not remembered", e.status === 502 && again.text === "ok"); }
+  { const s = script(say("What it me", "max_tokens"), say("Whole.")), iris = make(s), a = await iris.explain({ reason: "abc" }), b = await iris.explain({ reason: "abc" });
+    ok("an explanation that was cut off says so and is not remembered for the next person", /cut off/.test(a.text) && b.text === "Whole." && b.cached === false, a.text); }
   { const e = await thrown(() => make(script(say("x"))).explain({ reason: "a" })); ok("no error text: 400", e.status === 400); }
 
   console.log("\n--- the phone line to Claude ---");

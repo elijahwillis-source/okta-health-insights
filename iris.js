@@ -20,7 +20,9 @@ const { cleanQ, validAppId } = require("./okta.js");
 const loginsOf = e => idRefs(e).map(r => r[0]);   // every login an event mentions about a person: the actor, plus User / AppUser targets
 
 const CHAT_STEPS = 7, FOCUS_STEPS = 3;            // how many times she may go back to Claude for one question
-const CHAT_TOKENS = 2000, EXPLAIN_TOKENS = 700;   // the most Claude may write in one reply
+// The most Claude may write in one reply. Its thinking counts too, so this is well above the length of an answer (which the instructions set): too low, and
+// a hard question comes back cut off or empty. Only what is used is paid for.
+const CHAT_TOKENS = 8000, EXPLAIN_TOKENS = 4000;
 const problem = (status, message) => Object.assign(new Error(message), { status });
 const cleanStr = (v, n) => String(v == null ? "" : v).replace(/\s+/g, " ").trim().slice(0, n);
 const textOf = data => (data.content || []).filter(b => b.type === "text").map(b => b.text).join("\n").trim();
@@ -360,6 +362,7 @@ function createIris({ claude, tools, log }) {
     const data = await claude({ system: EXPLAIN_SYSTEM, messages: [{ role: "user", content }], maxTokens: EXPLAIN_TOKENS });
     const text = textOf(data);
     if (!text) throw problem(502, "The assistant returned no explanation. Try again.");
+    if (data.stop_reason === "max_tokens") return { text: text + "\n\n(This explanation was cut off.)", cached: false };   // not remembered: the next person gets a fresh try
     explainCache.set(key, { at: Date.now(), text });
     if (explainCache.size > 300) explainCache.delete(explainCache.keys().next().value);
     return { text, cached: false };
