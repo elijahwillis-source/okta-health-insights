@@ -1058,6 +1058,7 @@ function renderSecuritySignals(){
   const el=$("#secSignals"); if(!el) return;
   if(!viaOkta()){ el.innerHTML='<p class="hint">Needs a live Okta connection (not sample data or a loaded file).</p>'; return; }
   const d=S.sec.data, spray=(d&&d.passwordSprayIndicators)||[], comp=(d&&d.possibleCompromisedAccounts)||[];
+  drawer.refresh("spray"); drawer.refresh("compromise");
   const dayOpt=(v,l)=>'<option value="'+v+'"'+(S.sec.days===v?" selected":"")+'>'+l+'</option>';
   const dayPicker='<label class="ctl">Look back <select id="secDays">'+dayOpt(7,"7 days")+dayOpt(30,"30 days")+dayOpt(90,"90 days")+'</select></label>';
   // deliberately NOT auto-run on page load: this is a real live, multi-call Okta scan (password-spray grouping,
@@ -1069,10 +1070,10 @@ function renderSecuritySignals(){
     '<button type="button" class="ghost" id="secRescan">Scan again</button></div>';
   if(S.sec.loading&&!d){ el.innerHTML=head+'<div class="empty">Scanning the System Log live, this can take a little while for 90 days.</div>'; return; }
   if(d&&!spray.length&&!comp.length){ el.innerHTML=head+'<div class="empty">'+esc(d.note||"Nothing found in this window.")+'</div>'; return; }
-  const sprayRows=spray.map((s,i)=>{ const open=drawer.isOpen("spray",String(i));
-    return '<tr class="urow'+(open?" open":"")+'" data-secspray="'+i+'" tabindex="0" role="button" aria-expanded="'+open+'"><td><span class="uchev" aria-hidden="true"></span>'+esc(s.ip)+'</td><td>'+esc([s.city,s.country].filter(Boolean).join(", ")||"—")+'</td><td><span class="rk high">'+s.distinctAccountsTargeted+' accounts</span></td><td>'+fmtN(s.totalFailures)+' failures</td></tr>'; }).join("");
-  const compRows=comp.map((c,i)=>{ const open=drawer.isOpen("compromise",String(i));
-    return '<tr class="urow'+(open?" open":"")+'" data-seccomp="'+i+'" tabindex="0" role="button" aria-expanded="'+open+'"><td><span class="uchev" aria-hidden="true"></span>'+esc(c.user)+'</td><td>'+c.patterns.length+' pattern'+(c.patterns.length===1?"":"s")+'</td></tr>'; }).join("");
+  const sprayRows=spray.map(s=>{ const open=drawer.isOpen("spray",s.ip);
+    return '<tr class="urow'+(open?" open":"")+'" data-secspray="'+esc(s.ip)+'" tabindex="0" role="button" aria-expanded="'+open+'"><td><span class="uchev" aria-hidden="true"></span>'+esc(s.ip)+'</td><td>'+esc([s.city,s.country].filter(Boolean).join(", ")||"—")+'</td><td><span class="rk high">'+s.distinctAccountsTargeted+' accounts</span></td><td>'+fmtN(s.totalFailures)+' failures</td></tr>'; }).join("");
+  const compRows=comp.map(c=>{ const open=drawer.isOpen("compromise",c.user);
+    return '<tr class="urow'+(open?" open":"")+'" data-seccomp="'+esc(c.user)+'" tabindex="0" role="button" aria-expanded="'+open+'"><td><span class="uchev" aria-hidden="true"></span>'+esc(c.user)+'</td><td>'+c.patterns.length+' pattern'+(c.patterns.length===1?"":"s")+'</td></tr>'; }).join("");
   el.innerHTML=head+
     (spray.length? '<div class="gsec"><b>Possible password spray ('+spray.length+')</b><div class="scroll"><table><tr><th>IP</th><th>Location</th><th>Accounts targeted</th><th>Failures</th></tr>'+sprayRows+'</table></div></div>' : "")+
     (comp.length? '<div class="gsec"><b>Possible account compromise ('+comp.length+')</b><div class="scroll"><table><tr><th>Account</th><th></th></tr>'+compRows+'</table></div></div>' : "");
@@ -1090,11 +1091,11 @@ function securityCompromiseDetailHTML(c){
       '<div class="gscope"><span>Succeeded from</span><span>'+esc([p.succeededFrom.city,p.succeededFrom.country,p.succeededFrom.ip].filter(Boolean).join(", "))+'</span></div></div>').join("")+
     '<p class="gsub">This is a pattern match, not proof of compromise, it could also be a person travelling or using a VPN. Read-only: nothing here can lock the account.</p>';
 }
-const secItem=(list,i)=>S.sec.data&&(S.sec.data[list]||[])[+i];
-drawer.register("spray",{ redraw:renderSecuritySignals,
-  content(i){ const s=secItem("passwordSprayIndicators",i); return s&&{title:s.ip,sub:"Possible password spray",body:securitySprayDetailHTML(s)}; } });
-drawer.register("compromise",{ redraw:renderSecuritySignals,
-  content(i){ const c=secItem("possibleCompromisedAccounts",i); return c&&{title:c.user,sub:"Possible account compromise",body:securityCompromiseDetailHTML(c)}; },
+const secGone="Not in the latest scan.";      // a finding is known by its address or account, never by its place in the list: the next scan can put it elsewhere, or not find it
+drawer.register("spray",{ redraw:renderSecuritySignals, gone:secGone,
+  content(ip){ const s=((S.sec.data||{}).passwordSprayIndicators||[]).find(x=>x.ip===ip); return s&&{title:s.ip,sub:"Possible password spray",body:securitySprayDetailHTML(s)}; } });
+drawer.register("compromise",{ redraw:renderSecuritySignals, gone:secGone,
+  content(user){ const c=((S.sec.data||{}).possibleCompromisedAccounts||[]).find(x=>x.user===user); return c&&{title:c.user,sub:"Possible account compromise",body:securityCompromiseDetailHTML(c)}; },
   click(ev){ const b=ev.target.closest("[data-secopenuser]"); if(b){ drawer.close(); openUser(b.dataset.secopenuser); } } });
 $("#secCard").addEventListener("click",ev=>{
   if(ev.target.closest("#secRescan")){ loadSecuritySignals(S.sec.days); return; }
@@ -1214,6 +1215,7 @@ function renderUsersTable(C){
   // (something typed or looked up: only the search is shown, so two things never answer at once)
   const searching=!!((S.pq||"").trim()||S.lq); $("#usersCard").hidden=searching; $("#peopleBar").hidden=searching;
   if(searching){ if(drawer.isOpen("user")) drawer.close(); return; }
+  drawer.refresh("user");        // the open drawer uses the same data as this table, so it is brought up to date with it, also when the table is empty
   const us=userSort(), dir=us.dir==="asc"? 1 : -1, ukey={user:u=>u.user.toLowerCase(),errors:u=>u.n,apps:u=>((top(u.apps,1)[0]||[""])[0]).toLowerCase(),reason:u=>normErr((top(u.reasons,1)[0]||[""])[0]).toLowerCase(),last:u=>u.last}[us.key]||(u=>u.last);
   const users=C.users.slice().sort((a,b)=>{ const x=ukey(a), y=ukey(b), c=x<y?-1:x>y?1:0; return c? c*dir : (b.last-a.last)||(b.n-a.n); });     // sorted BEFORE the cut-off, so the newest are never the ones left out
   const cap=S.ushown||15;
@@ -1222,7 +1224,6 @@ function renderUsersTable(C){
   el.innerHTML='<tr>'+th("user","User")+th("errors","Errors")+th("apps","Apps")+th("reason","Most common reason")+th("last","Last")+'</tr>'+users.slice(0,cap).map(u=>{
     const open=drawer.isOpen("user",u.key), apps=top(u.apps,3).map(x=>esc(x[0])).join(", ")||"—", r=top(u.reasons,1)[0];
     return '<tr class="urow'+(open?" open":"")+'" data-u="'+esc(u.key)+'" tabindex="0" role="button" aria-expanded="'+open+'"><td><span class="uchev" aria-hidden="true"></span>'+esc(u.user)+'</td><td><span class="pill f">'+u.n+'</span></td><td>'+apps+'</td><td>'+esc(r?normErr(r[0]).slice(0,160)+(normErr(r[0]).length>160?"…":""):"")+'</td><td>'+ago(S.ref-u.last)+'</td></tr>'; }).join("")+(users.length>15? '<tr class="umore"><td colspan="5">Showing '+Math.min(cap,users.length)+' of '+users.length+', '+(cap<users.length? '<button type="button" class="ghost" data-umore="1">Show '+Math.min(25,users.length-cap)+' more</button> ' : "")+(cap>15? '<button type="button" class="ghost" data-uless="1">Show fewer</button>' : "")+'</td></tr>' : "");
-  drawer.refresh("user");        // keep the open drawer's content fresh, same data this table just used
 }
 // Builds the drawer body for one person's errors, and (re)populates S.xerr (key = error index, since only one
 // person's errors are ever in the drawer at a time) so the explain/full-text/known-error/ask-Iris buttons can find them.
@@ -1277,7 +1278,7 @@ function userDrawerClick(ev){
     else ask("Explain this ONE Okta error for this ONE person.\nPerson: "+x.u+"\nReason: “"+x.norm+"”"+(x.apps.length? "\nApp: "+x.apps.join(", ") : "")+(x.types.length? "\nEvent type: "+x.types.join(", ") : "")+"\nThey have had it "+x.count+" time"+(x.count===1?"":"s")+". Stay on this person and this error.",{focus:true,show:"Explain this error for "+x.u}); } return; }
   const lk=ev.target.closest("[data-lookup]"); if(lk){ drawer.close(); openUser(lk.dataset.lookup); return; }
 }
-drawer.register("user",{ redraw(){ if(S.C) renderUsersTable(S.C); }, opened:explainFirst, click:userDrawerClick, gone:"This person no longer has any errors in the loaded window.",
+drawer.register("user",{ redraw(){ if(S.C) renderUsersTable(S.C); }, opened:explainFirst, click:userDrawerClick, gone:"No errors for this person in view now. The time window, the filters or a known-error rule may be leaving some out.",
   content(key){ const u=S.C.users.find(x=>x.key===key), b=u&&userDrawerBody(u,S.C); return b&&{title:u.user,sub:fmtN(b.errs.length)+" kind"+(b.errs.length===1?"":"s")+" of error",body:b.html}; } });
 
 /* ---------- error filters ---------- */

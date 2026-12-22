@@ -34,7 +34,7 @@ function create(view) {
   function draw(fresh) {
     const c = cards.get(kind).content(key);
     if (c) view.show({ title: c.title, sub: c.sub, body: c.body, fresh });
-    else view.show({ title: fresh ? key : null, sub: fresh ? "" : null, body: '<div class="empty">' + (cards.get(kind).gone || "This is no longer in the loaded data.") + "</div>", fresh });
+    else view.show({ title: fresh ? key : null, sub: "", body: '<div class="empty">' + (cards.get(kind).gone || "This is no longer in the loaded data.") + "</div>", fresh });
   }
   function show(k, id, opts) {
     const c = card(k), before = kind !== null && cards.get(kind);

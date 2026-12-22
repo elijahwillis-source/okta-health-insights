@@ -81,6 +81,25 @@ const TESTS = {
     await row(page, "jo@example.com").click(); await page.click("#idBody [data-secopenuser]"); await settle(page); ok("'Open in People' goes there, and closes the panel", await panel(page) === null && await page.inputValue("#usearch") === "jo@example.com");
     ok("no errors in the page", t.errors.length === 0, t.errors); await t.close();
   },
+  async "in step with the list"() {
+    const t = await open({ world: world(), view: "people" }), { page, w } = t; await page.waitForSelector("#userTbl tr.urow");
+    await row(page, "jo@").click(); await settle(page); const all = w.events;
+    w.events = all.filter(e => e.target[0].alternateId !== "jo@example.com"); await t.refresh(); let p = await panel(page);
+    ok("a person whose errors are gone: the panel stays and says so, and no old count is left", p && p.title === "jo@example.com" && p.sub === "" && /No errors for this person in view now/.test(p.body), p);
+    w.events = []; await t.refresh(); p = await panel(page); ok("... also when nobody has errors any more", p && /No errors for this person in view now/.test(p.body), p);
+    w.events = all; await t.refresh(); p = await panel(page); ok("... and the errors come back when they do", p && p.sub === "1 kind of error" && /Account is locked/.test(p.body), p);
+    await row(page, "sam@").click(); await settle(page); w.events = []; await t.refresh(); p = await panel(page); ok("a list that goes from people to nobody does not leave the old errors in the panel", p && !/licenses/.test(p.body), p);
+    ok("no errors in the page (people)", t.errors.length === 0, t.errors); await t.close();
+
+    const s = await open({ world: world(), width: 2200 }), sp = s.page; await sp.click("#secRescan"); await sp.waitForSelector("[data-secspray]");
+    const again = async () => { await sp.locator("#secRescan").dispatchEvent("click");       /* the panel can cover the button: this is a scan that was already on its way */ await sp.waitForTimeout(300); };
+    await row(sp, "203.0.113.5").click(); s.w.spray = s.w.spray.slice().reverse(); await again(); p = await panel(sp);
+    ok("a new security scan in another order: the panel and the marked row are still about the same address", p.title === "203.0.113.5" && JSON.stringify(await marked(sp)) === '["203.0.113.5"]', [p.title, await marked(sp)]);
+    s.w.spray = s.w.spray.map(x => Object.assign({}, x, { totalFailures: 999 })); await again(); ok("... with the new numbers", /999/.test((await panel(sp)).body));
+    s.w.spray = [s.w.spray.find(x => x.ip !== "203.0.113.5")]; await again(); p = await panel(sp); ok("an address the new scan did not find: the panel says so, and no other row is marked", p && p.title === "203.0.113.5" && /not in the latest scan/i.test(p.body) && (await marked(sp)).length === 0, [p, await marked(sp)]);
+    await row(sp, "jo@example.com").click(); s.w.compromised = []; s.w.spray = []; await again(); p = await panel(sp); ok("... also when the new scan found nothing at all", p && p.title === "jo@example.com" && /not in the latest scan/i.test(p.body), p);
+    ok("no errors in the page (security)", s.errors.length === 0, s.errors); await s.close();
+  },
   async "Iris next to it"() {
     const t = await open({ world: world(), view: "people" }), { page } = t; await page.waitForSelector("#userTbl tr.urow");
     // how much of Iris the panel covers, and what is really on top in the middle of each
@@ -97,7 +116,7 @@ const TESTS = {
 (async () => {
   // each part has its own browser, so they run side by side; what they print stays together
   const log = console.log, out = {}; const { AsyncLocalStorage } = require("async_hooks"), als = new AsyncLocalStorage(); console.log = (...a) => { const b = als.getStore(); b ? b.push(a.join(" ")) : log(...a); };
-  await Promise.all(Object.entries(TESTS).map(([name, f]) => als.run(out[name] = [], () => f().catch(e => { console.log("FAIL  " + name + " stopped: " + String(e.message).split("\n")[0]); failed++; }))));
+  await Promise.all(Object.entries(TESTS).map(([name, f]) => als.run(out[name] = [], () => f().catch(e => { console.log("FAIL  " + name + " stopped: " + String(e.message).split("\n").slice(0, 14).join(" | ").slice(0, 700)); failed++; }))));
   console.log = log; for (const [name, lines] of Object.entries(out)) log("--- " + name + " ---\n" + lines.join("\n"));
   log("\n" + pass + " passed, " + failed + " failed"); process.exit(failed ? 1 : 0);
 })();

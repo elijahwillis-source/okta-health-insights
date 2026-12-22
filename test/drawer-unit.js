@@ -27,7 +27,8 @@ console.log("\n--- keeping it fresh ---");
 { const { drawer, seen, data } = setup(); drawer.open("person", "sam"); data.sam = "three errors"; seen.log.length = 0; drawer.refresh("person"); ok("new data reaches the open item", seen.shown.body === "three errors" && seen.log.join() === "update three errors", seen.log);
   seen.log.length = 0; drawer.refresh("app"); drawer.refresh("person", "jo"); ok("news about another kind, or another item, changes nothing (a slow answer never lands in the wrong panel)", seen.log.length === 0, seen.log);
   drawer.close(); seen.log.length = 0; drawer.refresh("person"); ok("nothing is refreshed when it is closed", seen.log.length === 0);
-  drawer.open("person", "sam"); delete data.sam; drawer.refresh("person"); ok("an item that is gone: the panel stays, and says so", seen.open && seen.shown.body.includes("no longer here") && drawer.isOpen("person", "sam"), seen.shown); }
+  drawer.open("person", "sam"); delete data.sam; drawer.refresh("person"); ok("an item that is gone: the panel stays, and says so", seen.open && seen.shown.body.includes("no longer here") && drawer.isOpen("person", "sam"), seen.shown);
+  ok("... under its own name, with nothing old left next to it", seen.shown.title === "sam@example.com" && seen.shown.sub === "", seen.shown); }
 
 console.log("\n--- buttons in it ---");
 { const got = [], { drawer } = setup({ click: (ev, k) => got.push(ev + ":" + k) }); drawer.click("early"); drawer.open("person", "sam"); drawer.click("press"); drawer.open("app", "Box"); drawer.click("other"); ok("a click inside goes to the kind that is open, with the item it is about", got.join() === "press:sam", got); }
