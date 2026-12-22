@@ -91,7 +91,7 @@ const soon = async (cond, ms = 3000) => { const t = Date.now(); while (!cond() &
     ok("the log hears about it once, and once more when it works again", w.logs.filter(l => /trying again/i.test(l)).length === 1 && w.logs.filter(l => /works again/.test(l)).length === 1);
     for (const [what, first] of [["is broken for a moment (503)", { status: 503 }], ["says 'internal_error'", no("internal_error")], ["asks to slow down", { status: 429, retryAfter: "30" }]]) {
       const v = world({ answer: (b, n) => n ? OK : first }), c = v.alert(); v.box.raise([c]); await v.run(MIN);
-      ok("Slack " + what + ": tried again and posted once", v.state(c.id).state === "sent" && v.posts.length === 1 && v.calls.length === 2 && (first.status !== 429 || v.posts[0].at - v.calls[0].at >= 30 * SEC));
+      ok("Slack " + what + ": tried again and posted once", v.state(c.id).state === "sent" && v.posts.length === 1 && v.calls.length === 2 && !/_|\d/.test(v.slack.info().lastErrorHint) && (first.status !== 429 || v.posts[0].at - v.calls[0].at >= 30 * SEC));
     }
     const g = world({ answer: () => DOWN }), d = g.alert(); g.box.raise([d]); await g.run(6 * HR - MIN); const still = g.state(d.id).state; await g.run(2 * MIN);
     ok("after six hours it stops trying, and says so", still === "queued" && g.state(d.id).state === "failed" && g.state(d.id).error === "network_error" && /stopped trying after 6 hours/.test(g.state(d.id).hint));

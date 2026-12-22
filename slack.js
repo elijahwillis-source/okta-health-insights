@@ -38,6 +38,7 @@ const HINTS = {
 const BROKEN = /^(network_error|http_5\d\d|internal_error|fatal_error|service_unavailable|request_timeout)$/;
 const NO_CHANNEL = /^(channel_not_found|not_in_channel|is_archived|restricted_action\w*)$/;
 const meaning = error => /^rate_?limited$/.test(error) ? "busy" : error === "timeout" ? "unsure" : BROKEN.test(error) ? "down" : NO_CHANNEL.test(error) ? "channel" : "refused";
+const inPlainWords = error => HINTS[error] || (!error ? "" : BROKEN.test(error) ? "Slack is having problems right now." : "Slack answered: " + error + ".");
 const ANSWER_MS = 30000;      // Slack nearly always answers within a second. Giving up early would post a message twice, so this is generous.
 
 function createSlack({ env, log, fetchFn }) {
@@ -111,13 +112,13 @@ function createSlack({ env, log, fetchFn }) {
   // tells the default channel that alerts for another channel did not arrive. More people may read this one, so it says where and why, never who or what.
   function notice(to, n, again, error) {
     const name = /^(#|[CGD][A-Z0-9]{8,}$)/.test(to) ? to : "#" + to, what = (n > 1 ? n + (again ? " more" : "") + " alerts" : again ? "Another alert" : "An alert") + " could not be posted in " + mx(name, 80);
-    return { text: what, blocks: [{ type: "section", text: { type: "mrkdwn", text: "*" + what + ".* " + mx(HINTS[error] || "Slack answered: " + error, 200) + (publicUrl ? "\n<" + publicUrl + "/#/alerts|Open Sightline> to see " + (n > 1 ? "them." : "it.") : "\nOpen Sightline to see " + (n > 1 ? "them." : "it.")) } }] };
+    return { text: what, blocks: [{ type: "section", text: { type: "mrkdwn", text: "*" + what + ".* " + mx(inPlainWords(error), 200) + (publicUrl ? "\n<" + publicUrl + "/#/alerts|Open Sightline> to see " + (n > 1 ? "them." : "it.") : "\nOpen Sightline to see " + (n > 1 ? "them." : "it.")) } }] };
   }
   const info = () => ({ configured, channel: configured ? channel : "", tokenSet: !!token, channelSet: !!channel, maxPerMinute: cap, showIp,
     sent: stats.sent, lastOkAt: stats.lastOkAt, lastError: stats.lastError, lastErrorAt: stats.lastErrorAt,
-    lastErrorHint: stats.lastError ? (HINTS[stats.lastError] || "Slack answered: " + stats.lastError) : null });
+    lastErrorHint: stats.lastError ? inPlainWords(stats.lastError) : null });
   return {
-    configured, channel, limits: { perMinute: cap, summaryMs }, info, manifest: () => JSON.parse(JSON.stringify(MANIFEST)), hint: code => HINTS[code] || (code ? "Slack answered: " + code : ""),
+    configured, channel, limits: { perMinute: cap, summaryMs }, info, manifest: () => JSON.parse(JSON.stringify(MANIFEST)), hint: inPlainWords,
     alertMessage, message, bundle, notice, post,
     // a message so an admin can check the setup end to end. Someone is waiting for the answer, so it is not put in the outbox; only a "slow down" and a missing network are tried again, briefly.
     async sendTest(who) {

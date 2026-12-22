@@ -138,14 +138,18 @@ N1=$(acount $UA true); P1=$(posts); sleep 20
 check "after more polls the alerts are not raised again"          "$N1" "$(acount $UA true)"
 check "... and nothing more is posted to Slack"                   "$P1" "$(posts)"
 
-echo "--- a restart ---"
+echo "--- a restart, while Slack is away ---"
+curl -s "$SL/_mode?m=down" >/dev/null
 inj type=user.session.start result=FAILURE reason=INVALID_CREDENTIALS user=erin@x.test country=Russia region=Moscow city=Moscow minutesAgo=2
 inj type=user.session.start result=FAILURE reason=INVALID_CREDENTIALS user=oldfred@x.test country=Russia region=Moscow city=Moscow minutesAgo=200
 inj type=user.session.start result=FAILURE reason=INVALID_CREDENTIALS user=carl@x.test country=Russia region=Moscow city=Moscow minutesAgo=0
 sleep 17   # let the first server see them, so only the restart can tell them apart
-kill -TERM $PIDA; sleep 2; N2=$(acount $UB true)
+check "while Slack is away the message waits, and says why"      true "$(ALERTS $UA | jq_ 'j.alerts.some(a=>a.person==="carl@x.test"&&a.slack.state==="queued"&&/having problems/.test(a.slack.hint))')"
+kill -TERM $PIDA; sleep 2; N2=$(acount $UB true); curl -s "$SL/_mode?m=ok" >/dev/null
 start PORT=8081 DATA_DIR=$D1 SLACK_BOT_TOKEN=xoxb-test-token SLACK_CHANNEL=#it-alerts SLACK_MAX_PER_MINUTE=6 SLACK_SUMMARY_SECONDS=3 SLACK_LINK_URL=http://sightline.test; PIDA=$LASTPID
 waitfor 30 'ready $UA'; sleep 17
+check "the message that was waiting is posted after the restart, once" 1 "$(curl -s $SL/_posts | jq_ 'j.posts.filter(p=>/carl@x.test/.test(p.raw)).length')"
+check "... and the alert says so"                                 true "$(ALERTS $UA | jq_ 'j.alerts.some(a=>a.person==="carl@x.test"&&a.slack.state==="sent")')"
 check "the earlier alerts survived the restart"                   true "$(ALERTS $UA | jq_ 'j.alerts.length>=36')"
 check "the location rules survived too"                           3 "$(curl -s $UA/api/policy | jq_ 'j.geoRules.length')"
 check "nobody was alerted twice for the same sign-in"             1 "$(acount $UA 'a.person=="alice@x.test"&&a.ruleId=="r-ru"')"
