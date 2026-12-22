@@ -34,11 +34,11 @@ Runtime data lives in `DATA_DIR` (`/app/data`, a persistent volume): `policy.jso
 for t in smoke smoke-auth smoke-policy smoke-google smoke-ratelimit smoke-google-first smoke-google-load; do bash test/$t.sh | tail -1; done
 node test/geo-unit.js | tail -1                    # location rules and Slack: logic, no servers
 node test/alerts-unit.js | tail -1                 # the shared alert checks and the server engine: logic, no servers
-node test/security-unit.js | tail -1               # the security sweep's rules, plus a guard that server.js keeps no copies of the core's event helpers
+node test/security-unit.js | tail -1               # the security sweep's rules, plus guards: no copies of the core's event helpers in server.js, and the Dockerfile copies every module the server loads
 node test/osctrl-unit.js | tail -1                 # device health score logic, plus the client against a mock osctrl server
 bash test/smoke-alerts.sh | tail -1                # shared alerts on the server with sign-in on, routed to Slack; about 6 minutes, run it detached
 bash test/smoke-geo.sh | tail -1                   # location alerts and Slack end to end; takes 2 to 5 minutes, so run it detached if your tool has a time limit
-# baseline on the current main: 89, 149, 68, 32, 26, 11 passed; google-load prints PASS lines (34, no FAIL); geo-unit 73; smoke-geo 73; alerts-unit 45; security-unit 27; smoke-alerts 36; osctrl-unit 56; browser (run-geo-ui.sh) 108
+# baseline on the current main: 89, 149, 68, 32, 26, 11 passed; google-load prints PASS lines (34, no FAIL); geo-unit 73; smoke-geo 73; alerts-unit 45; security-unit 28; smoke-alerts 36; osctrl-unit 56; browser (run-geo-ui.sh) 108
 # the suites share fixed ports (4010 and others), so run them one after another, never at the same time
 
 # syntax check, including the page's inline script

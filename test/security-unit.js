@@ -83,6 +83,17 @@ const newestFirst = list => list.slice().sort((a, b) => (a.published < b.publish
   const sec = fs.readFileSync(path.join(__dirname, "..", "security.js"), "utf8");
   ok("security.js makes no network calls and reads no settings", !/\bfetch\s*\(|require\(["'](?:https?|net)["']\)|process\.env/.test(sec));
 
+  console.log("\n--- the Docker image has every file the server loads ---");
+  { // the Dockerfile copies server files by name; a new module that is required but not copied crashes the container on deploy (this happened with security.js)
+    const root = path.join(__dirname, ".."), docker = fs.readFileSync(path.join(root, "Dockerfile"), "utf8");
+    const copied = new Set(docker.split("\n").filter(l => /^COPY /.test(l)).flatMap(l => l.trim().split(/\s+/).slice(1, -1)));
+    const seen = new Set(), queue = ["server.js"], missing = [];
+    while (queue.length) { const f = queue.shift(); if (seen.has(f)) continue; seen.add(f);
+      if (!copied.has(f) && !copied.has(f.split("/")[0])) missing.push(f);
+      for (const m of fs.readFileSync(path.join(root, f), "utf8").matchAll(/require\(["']\.\/([^"']+)["']\)/g)) queue.push(m[1].endsWith(".js") ? m[1] : m[1] + ".js"); }
+    ok("every local file server.js loads (directly or through another module) is copied into the image", missing.length === 0, "missing from the Dockerfile COPY: " + missing.join(", "));
+  }
+
   console.log("\n" + pass + " passed, " + fail + " failed");
   process.exit(fail ? 1 : 0);
 })();
