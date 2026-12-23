@@ -292,7 +292,7 @@ The **Device health** page shows every enrolled Mac from [osctrl](https://osctrl
 
 **The health score is honest about what it cannot see.** Two of its components — memory headroom and recent crashes — need osquery data this integration does not schedule a query for yet. Rather than guess, those components show as "partial" and score full marks, so a query nobody configured can never unfairly drag a device's score down; add the matching scheduled query in osctrl to make them live.
 
-**Iris can use it too.** With osctrl connected, the assistant can look up one device's full health (`lookup_device_health`) or run one of seven live, read-only troubleshooting checks on a specific device — is the disk full, why is it slow (also samples CPU use per process live, a few seconds apart), battery problems, network issues (including which app has open connections), is it crashing, what's installed, memory pressure (`run_device_check`) — and always says which query produced the answer. A live check waits up to two minutes for the device to answer; it may be offline or asleep.
+**Iris can use it too.** With osctrl connected, the assistant can look up one device's full health (`lookup_device_health`) or run one of seven live, read-only troubleshooting checks on a specific device — is the disk full, why is it slow (the apps using the most memory, and the programs using the most processor time over about a minute), battery problems, network issues (including which app has open connections), is it crashing, what's installed, memory pressure (`run_device_check`) — and always says which query produced the answer. A check goes to that one Mac only and is thrown away after an hour. A Mac answers when it next checks in with osctrl, about once a minute, so allow a minute or two; one that is offline or asleep does not answer, and Iris says so.
 
 ## How the error explanations work
 
@@ -331,6 +331,8 @@ bash test/smoke.sh          # Okta side: server, endpoints, lookups, assistant (
 bash test/smoke-google.sh   # Google side: a strict fake Google that verifies the signed sign-in
 node test/geo-unit.js       # location rules and the Slack sender: logic, no servers
 node test/osctrl-unit.js    # device health score logic, plus the osctrl client against a mock server
+node test/mac-checks-unit.js  # the live checks on one Mac: only that Mac is asked, and its answer is read right
+node test/mac-checks-mac.js   # the same checks asked for real on this Mac (needs osquery installed; reads only)
 bash test/smoke-geo.sh      # location alerts and Slack end to end (two servers, fake Okta, fake Slack; about 4 minutes)
 bash test/browser/run-geo-ui.sh   # the Location alerts section in a real browser (needs: cd test/browser && npm install && npx playwright install chromium)
 ```

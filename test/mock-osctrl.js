@@ -14,7 +14,7 @@ const AUTH_MODE = process.env.MOCK_O_AUTH || "raw";
 const EXPIRE_AFTER = +process.env.MOCK_O_EXPIRE_AFTER || 0;
 const EVICT_AFTER = +process.env.MOCK_O_EVICT_AFTER || 0;
 
-let tokens = new Set(), calls = 0, flipped = false, evictedToken = null, cpuSamples = 0;
+let tokens = new Set(), calls = 0, flipped = false, evictedToken = null;
 const adhocQueries = new Map();   // name -> rows to return, for every on-demand query ever submitted (a recipe can submit several at once)
 const counts = { logins: 0 };
 const NODES = [
@@ -33,7 +33,7 @@ const LOGS = {
     // a differential pair at the same timestamp, "removed" (stale) listed FIRST: picking must prefer "added", not array order
     macos_battery: [
       { created_at: "2025-01-01T00:00:00Z", action: "removed", name: "macos_battery", columns: col({ health: "Fair", cycle_count: "119", max_capacity: "93" }) },
-      { created_at: "2025-01-01T00:00:00Z", action: "added", name: "macos_battery", columns: col({ health: "Good", cycle_count: "120", max_capacity: "92" }) }
+      { created_at: "2025-01-01T00:00:00Z", action: "added", name: "macos_battery", columns: col({ health: "Good", cycle_count: "120", max_capacity: "4140", designed_capacity: "4600" }) }
     ],
     // the older run listed FIRST: picking must sort by created_at, not just take the first item
     macos_uptime: [
@@ -111,26 +111,18 @@ const server = http.createServer(async (req, res) => {
     const name = decodeURIComponent(resM[2]);
     // a recipe submits several independent on-demand queries at once (see osctrl.js's RECIPES), so this
     // tracks every query name that was actually submitted, not just the one most recently submitted.
-    if (adhocQueries.has(name)) return json(res, 200, { results: adhocQueries.get(name) });
+    if (adhocQueries.has(name)) return json(res, 200, { items: adhocQueries.get(name) });
     return json(res, 404, { error: "no such query" });
   }
   const qM = /^\/api\/v1\/queries\/([^/]+)$/.exec(url.pathname);
   if (req.method === "POST" && qM) {
     const b = await readBody(req); const name = "adhoc-" + Math.random().toString(36).slice(2);
     let rows;
-    if (typeof b.query === "string" && b.query.includes("user_time")) {
-      // the CPU-sampling query (osctrl.js's cpuTopProcesses): HeavyApp's cumulative CPU time climbs between
-      // samples, IdleApp's doesn't, so the diff picks HeavyApp as the busier one.
-      cpuSamples++;
-      rows = [
-        { hostname: "jdoe-mbp.corp.local", columns: { pid: "111", name: "HeavyApp", user_time: String(1000 + cpuSamples * 1500), system_time: String(200 + cpuSamples * 300) } },
-        { hostname: "jdoe-mbp.corp.local", columns: { pid: "222", name: "IdleApp", user_time: "500", system_time: "50" } }
-      ];
-    } else {
-      rows = [{ hostname: "jdoe-mbp.corp.local", columns: { path: "/", blocks_available: "9", blocks: "10" } }];
-    }
+    // the real shape: one item per device, its rows inside a JSON string (test/fake-osctrl.js has the whole behavior)
+    const to = NODES.filter(n => !(b.uuid_list || []).length || b.uuid_list.includes(n.uuid));
+    rows = to.map((n, i) => ({ id: i + 1, uuid: n.uuid.toUpperCase(), name, status: 0, data: JSON.stringify({ name, result: [{ path: "/", blocks_available: "9", blocks: "10" }], status: 0, message: "" }) }));
     adhocQueries.set(name, rows);
-    return json(res, 200, { query_name: name, targeted: b.uuids || b.hostnames || b.hardware_serials || [] });
+    return json(res, 200, { query_name: name });
   }
   json(res, 404, { error: "not found" });
 });

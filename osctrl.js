@@ -27,41 +27,20 @@
  *   OSCTRL_ENV            the osctrl environment name (default "corp")
  *   OSCTRL_QUERY_TIMEOUT_MS   how long to wait for a live (on-demand) query to come back (default 120000)
  *   OSCTRL_QUERY_POLL_MS      how often to check while waiting (default 3000)
- *   OSCTRL_CPU_SAMPLE_MS      how far apart the "slow" check's two CPU samples are (default 3000)
+ *   OSCTRL_CPU_SAMPLE_MS      the least time between the "slow" check's two processor samples (default 20000)
  *
  * What this does NOT know for certain (the integration spec says so explicitly): the exact JSON field names
  * osctrl v0.7.0 returns for nodes and query results. Every reader below takes several plausible field names
  * and keeps going with whatever is actually there, instead of throwing, so a field-name mismatch degrades a
  * value to "unknown" rather than breaking the page. Fix the field list here once the live API has been seen.
  */
-const DAY = 864e5;
+const { RECIPES, answerFrom, CPU_SQL, cpuBetween, withCapacity } = require("./mac-checks");
 
 // the osquery scheduled queries this depends on (see the integration spec, section 6) — add these in the
 // osctrl UI (Environments > corp > Configuration > Schedule) or the matching part of the health score stays "unknown"
 const SCHEDULED = {
   systemInfo: "macos_system_info", battery: "macos_battery", disk: "macos_root_disk",
   osVersion: "macos_os_version", uptime: "macos_uptime", apps: "macos_apps"
-};
-
-// The read-only troubleshooting recipes Iris can run on demand (integration spec, section 5, plus "memory").
-// `sql` is an ARRAY of one or more independent queries: osctrl's distributed-query endpoint runs one SQL
-// statement per submission, so a single string with several `;`-separated SELECTs only ever returns the first
-// one's rows (verified live: the "slow" check's process list came back empty while its uptime query worked
-// fine). Each entry here is submitted and polled separately and the results are reported per-query, never
-// concatenated into one string again. "slow" also gets a live CPU-by-process reading that isn't a plain query
-// at all — see cpuTopProcesses below — because CPU use needs two samples a few seconds apart, not one query.
-const RECIPES = {
-  disk_full: { label: "Is the disk full?", sql: ["SELECT * FROM mounts WHERE path = '/'"] },
-  slow: { label: "Why is it slow?", sql: ["SELECT * FROM uptime", "SELECT pid, name, resident_size FROM processes ORDER BY resident_size DESC LIMIT 10"] },
-  battery: { label: "Battery problems?", sql: ["SELECT * FROM battery"] },
-  // the process_open_sockets join answers "which app is actually using the network", not just interface/route/DNS config
-  network: { label: "Network issues?", sql: [
-    "SELECT * FROM interface_addresses", "SELECT * FROM routes", "SELECT * FROM dns_resolvers",
-    "SELECT p.name, p.pid, s.local_address, s.local_port, s.remote_address, s.remote_port, s.protocol FROM process_open_sockets s JOIN processes p ON p.pid = s.pid WHERE s.remote_address != '' ORDER BY p.name LIMIT 50"
-  ] },
-  crashing: { label: "Is it crashing?", sql: ["SELECT * FROM crashes WHERE datetime > strftime('%s','now','-7 days')"] },
-  installed_apps: { label: "What's installed?", sql: ["SELECT name, bundle_short_version AS version, last_opened_time FROM apps"] },
-  memory: { label: "Memory pressure?", sql: ["SELECT * FROM memory_info"] }
 };
 
 const firstOf = (o, ...keys) => { for (const k of keys) { const v = k.split(".").reduce((x, p) => (x && typeof x === "object" ? x[p] : undefined), o); if (v !== undefined && v !== null && v !== "") return v; } return null; };
@@ -79,7 +58,7 @@ function createOsctrl(env, log) {
     apiUrl: (env.OSCTRL_API_URL || "").replace(/\/+$/, ""), user: env.OSCTRL_API_USER || "", password: env.OSCTRL_API_PASSWORD || "",
     envName: (env.OSCTRL_ENV || "corp").trim(), queryTimeoutMs: Math.max(5000, +env.OSCTRL_QUERY_TIMEOUT_MS || 120000),
     queryPollMs: Math.max(500, +env.OSCTRL_QUERY_POLL_MS || 3000), resultsCacheMs: Math.max(1000, +env.OSCTRL_RESULTS_CACHE_MS || 60000),
-    cpuSampleMs: Math.max(1000, +env.OSCTRL_CPU_SAMPLE_MS || 3000)
+    cpuSampleMs: Math.max(1000, +env.OSCTRL_CPU_SAMPLE_MS || 20000)
   };
   const configured = !!(cfg.apiUrl && cfg.user && cfg.password);
   const st = { token: "", tokenExp: 0, authScheme: "bearer", lastOk: null, lastError: "", loginFailures: 0 };
@@ -358,7 +337,7 @@ function createOsctrl(env, log) {
       identity: { hostname: n.hostname, serial: n.serial, uuid: n.uuid, platform: n.platform, model: n.model, cpuBrand: n.cpuBrand, memoryBytes: n.memoryBytes },
       os: { version: (mine.os[0] && firstOf(colsOf(mine.os[0]), "version")) || n.platformVersion || null, reportedAt: mine.os.length ? toMsOf(mine.os[0]) : null },
       agent: { osqueryVersion: n.osqueryVersion, lastSeen: n.lastSeenMs ? new Date(n.lastSeenMs).toISOString() : null, enrolled: n.enrolledMs ? new Date(n.enrolledMs).toISOString() : null },
-      battery: mine.battery.length ? colsOf(mine.battery[0]) : null,
+      battery: mine.battery.length ? withCapacity(colsOf(mine.battery[0])) : null,
       storage: mine.disk.length ? colsOf(mine.disk[0]) : null,
       uptime: mine.uptime.length ? colsOf(mine.uptime[0]) : null,
       apps: { count: appRows.length, items: appRows.slice(0, 200).map(c => ({ name: firstOf(c, "name"), version: firstOf(c, "bundle_short_version", "version"), lastOpened: (() => { const t = toMs(firstOf(c, "last_opened_time", "last_opened_at")); return t ? new Date(t).toISOString() : null; })() })) },
@@ -367,64 +346,48 @@ function createOsctrl(env, log) {
   }
   function toMsOf(row) { const c = colsOf(row) || {}; const t = toMs((row && row.created_at) || firstOf(c, "hour", "unix_time", "calendar_time")); return t ? new Date(t).toISOString() : null; }
 
-  /* --------------------------------------------------------- on-demand recipes */
+  /* --------------------------------------------------------- live checks on one Mac */
+  // What is asked, and how the answers are read, is in mac-checks.js. Here is only the asking.
+  // osctrl ignores fields it does not know, and it sends a query that names no device to EVERY enrolled device. The name it knows is uuid_list
+  // (osctrl v0.7.0, cmd/api/handlers/queries.go), so without a uuid nothing is sent. exp_hours: a Mac that is asleep now must not run this days later.
   async function submitQuery(n, sql) {
-    const body = { query: sql };
-    if (n.uuid) body.uuids = [n.uuid];
-    if (n.hostname) body.hostnames = [n.hostname];
-    if (n.serial) body.hardware_serials = [n.serial];
-    const j = await okJson("/api/v1/queries/" + encodeURIComponent(cfg.envName), { method: "POST", body: JSON.stringify(body) });
-    return firstOf(j, "name", "query_name", "query", "id");
+    if (!n.uuid) throw new Error("osctrl has no id for this device, so a check cannot be sent to it alone.");
+    const j = await okJson("/api/v1/queries/" + encodeURIComponent(cfg.envName), { method: "POST", body: JSON.stringify({ query: sql, uuid_list: [n.uuid], exp_hours: 1 }) });
+    return firstOf(j, "query_name", "name");
   }
-  async function pollResults(name) {
-    const deadline = Date.now() + cfg.queryTimeoutMs;
+  // One query to one Mac: { rows }, { error } or { timedOut }. Only that Mac's own answer counts.
+  async function ask(n, sql) {
+    const name = await submitQuery(n, sql), deadline = Date.now() + cfg.queryTimeoutMs; let told = false;
+    if (!name) return { error: "osctrl accepted the query but did not return a name to poll results with." };
     for (;;) {
-      const rows = asList(await okJson("/api/v1/queries/" + encodeURIComponent(cfg.envName) + "/results/" + encodeURIComponent(name)));
-      if (rows.length) return { rows, timedOut: false };
-      if (Date.now() >= deadline) return { rows: [], timedOut: true };
+      const items = asList(await okJson("/api/v1/queries/" + encodeURIComponent(cfg.envName) + "/results/" + encodeURIComponent(name))), a = answerFrom(items, n.uuid);
+      const others = items.length - (a ? 1 : 0); if (others > 0 && !told) { told = true; log("osctrl: a check meant for one device was also answered by " + others + " other device(s); those answers are ignored"); }
+      if (a) return a;
+      if (Date.now() >= deadline) return { timedOut: true };
       await new Promise(res => setTimeout(res, cfg.queryPollMs));
     }
   }
-  async function runOneQuery(n, sql) {
-    const name = await submitQuery(n, sql);
-    if (!name) return { sql, error: "osctrl accepted the query but did not return a name to poll results with." };
-    const { rows, timedOut } = await pollResults(name);
-    return {
-      sql, timedOut, note: timedOut ? "The device has not reported back within the wait time for this query — it may be offline or asleep." : undefined,
-      rowCount: rows.length, rows: rows.slice(0, 50).map(colsOf)
-    };
+  // what the assistant gets for one query: the query itself, so she can say where an answer came from, and the rows or the reason there are none
+  function report(sql, a, max) {
+    if (a.error) return { sql, error: a.error };
+    if (a.timedOut) return { sql, timedOut: true, note: "The device has not reported back within the wait time for this query — it may be offline or asleep.", rowCount: 0, rows: [] };
+    const n = a.rows.length, note = [a.note, !n && !a.note ? "The Mac answered: there is nothing to list." : "", n > max ? "Only the first " + max + " of " + n + " are shown." : ""].filter(Boolean).join(" ");
+    return { sql, note: note || undefined, rowCount: n, rows: a.rows.slice(0, max) };
   }
-  // There is no live "CPU %" to query: processes.user_time/system_time are cumulative milliseconds since the
-  // process started, so seeing how busy a process has been just now means querying it, waiting, and querying
-  // it again. cpuPercent here is (CPU ms used during the window) / (window ms) * 100 — a multi-threaded process
-  // can legitimately read over 100%, same as Activity Monitor relative to one core.
-  async function cpuTopProcesses(n, windowMs) {
-    const sql = "SELECT pid, name, user_time, system_time FROM processes";
-    const before = await runOneQuery(n, sql);
-    if (before.error || before.timedOut) return { ...before, sql: sql + " (CPU sample 1 of 2)" };
-    await new Promise(res => setTimeout(res, windowMs));
-    const after = await runOneQuery(n, sql);
-    if (after.error || after.timedOut) return { ...after, sql: sql + " (CPU sample 2 of 2)" };
-    const beforeByPid = new Map(before.rows.map(c => [firstOf(c, "pid"), c]));
-    const rows = after.rows.map(c => {
-      const pid = firstOf(c, "pid"), prior = beforeByPid.get(pid);
-      const msNow = (num(firstOf(c, "user_time")) || 0) + (num(firstOf(c, "system_time")) || 0);
-      const msBefore = prior ? (num(firstOf(prior, "user_time")) || 0) + (num(firstOf(prior, "system_time")) || 0) : msNow;   // a brand-new process since sample 1: nothing to diff against, so no claim of CPU use
-      const deltaMs = prior ? Math.max(0, msNow - msBefore) : 0;
-      return { pid, name: firstOf(c, "name"), cpuPercent: Math.round((deltaMs / windowMs) * 100) };
-    }).sort((a, b) => b.cpuPercent - a.cpuPercent).slice(0, 10);
-    return { sql: sql + " (sampled twice, " + Math.round(windowMs / 1000) + "s apart)", rowCount: rows.length, rows };
+  async function cpuNow(n) {
+    const first = await ask(n, CPU_SQL); if (!first.rows) return first;
+    await new Promise(res => setTimeout(res, cfg.cpuSampleMs));
+    const second = await ask(n, CPU_SQL); if (!second.rows) return second;
+    const r = cpuBetween(first.rows, second.rows); if (r.error) return r;
+    return { rows: r.rows, note: "Processor use over " + r.seconds + " seconds, busiest first. 100% is one processor core kept fully busy." + (r.rows.length ? "" : " No program used as much as 1%.") };
   }
-  // run one of the recipes against one device. Each of its queries is submitted and polled as its own
-  // distributed query, in parallel, and reported separately (never recombined into one string or one row
-  // list) so the assistant can cite exactly which query each answer came from.
+  // Run one of the checks on one device. Each of its queries is sent and answered on its own, side by side, and reported on its own.
   async function runRecipe(deviceQuery, recipeKey) {
     const recipe = RECIPES[recipeKey]; if (!recipe) return { error: "Unknown recipe: " + recipeKey };
     const r = await resolveDevice(deviceQuery); if (r.error) return r;
-    const tasks = recipe.sql.map(sql => runOneQuery(r.node, sql));
-    if (recipeKey === "slow") tasks.push(cpuTopProcesses(r.node, cfg.cpuSampleMs));
-    const results = await Promise.all(tasks);
-    return { device: r.node.hostname || r.node.serial || r.node.uuid, recipe: recipe.label, results };
+    const tasks = recipe.sql.map(async (sql, i) => { const a = await ask(r.node, sql), read = recipe.read && recipe.read[i]; return report(sql, a.rows && read ? { rows: read(a.rows) } : a, recipe.max || 50); });
+    if (recipe.cpu) tasks.push(cpuNow(r.node).then(a => report(CPU_SQL, a, 10)));
+    return { device: r.node.hostname || r.node.serial || r.node.uuid, recipe: recipe.label, results: await Promise.all(tasks) };
   }
 
   return {

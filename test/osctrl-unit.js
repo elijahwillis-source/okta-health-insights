@@ -1,5 +1,5 @@
 // Logic tests for osctrl.js: the health score formula, defensive field parsing, auth-header fallback and
-// re-login, nodes/results lookups, and one recipe round trip against the mock server.   node test/osctrl-unit.js
+// re-login and nodes/results lookups against the mock server. The live checks on one Mac are in test/mac-checks-unit.js.   node test/osctrl-unit.js
 const { createOsctrl } = require("../osctrl");
 let pass = 0, fail = 0;
 const ok = (name, cond, extra) => { if (cond) { pass++; console.log("PASS  " + name); } else { fail++; console.log("FAIL  " + name + (extra ? "  (" + extra + ")" : "")); } };
@@ -52,6 +52,7 @@ console.log("\n--- against the mock server ---");
       ok("auth mode '" + mode + "': nodes() returns the fleet through whichever header style the server needs", list.length === 2 && list.some(n => n.hostname === "jdoe-mbp.corp.local"));
       const detail = await o.deviceDetail("jdoe-mbp");
       ok("auth mode '" + mode + "': deviceDetail resolves by a partial hostname and fills in OS/disk/battery/uptime", !detail.error && detail.os.version === "14.5" && detail.battery.health === "Good" && detail.health.score > 0);
+      ok("auth mode '" + mode + "': the battery's capacity is a share of what it held when new, and unknown without that number", detail.battery.capacityPercent === 90 && (await o.deviceDetail("u-2")).battery.capacityPercent === null, JSON.stringify(detail.battery));
       ok("auth mode '" + mode + "': identity reads the real memory/cpu/model fields", detail.identity.memoryBytes === 17179869184 && detail.identity.cpuBrand === "Apple M3" && detail.identity.model === "MacBook Pro");
       ok("auth mode '" + mode + "': apps only shows the newest run, not an older run's leftover rows", detail.apps.count === 2 && detail.apps.items.some(a => a.name === "Slack") && !detail.apps.items.some(a => a.name === "OldApp"));
       const slack = detail.apps.items.find(a => a.name === "Slack");
@@ -112,17 +113,6 @@ console.log("\n--- against the mock server ---");
   const mock2 = require("./mock-osctrl");
   try {
     const o = createOsctrl({ OSCTRL_API_URL: "http://localhost:4450", OSCTRL_API_USER: "ai-readonly", OSCTRL_API_PASSWORD: "s3cret", OSCTRL_QUERY_POLL_MS: "20", OSCTRL_QUERY_TIMEOUT_MS: "2000", OSCTRL_CPU_SAMPLE_MS: "30" }, log);
-    const r = await o.runRecipe("jdoe-mbp", "disk_full");
-    ok("a recipe cites the exact query it ran and comes back with rows", !r.error && r.results.length === 1 && r.results[0].sql === o.RECIPES.disk_full.sql[0] && r.results[0].rowCount > 0);
-    ok("the installed_apps recipe uses osquery 5.24.1's real apps columns, not the ones that don't exist", o.RECIPES.installed_apps.sql[0] === "SELECT name, bundle_short_version AS version, last_opened_time FROM apps");
-    const slow = await o.runRecipe("jdoe-mbp", "slow");
-    ok("a multi-query recipe (e.g. 'slow') runs each query separately and reports each one's own rows, not one string that only the first statement answers", slow.results.length === 3 && slow.results.slice(0, 2).every(x => !x.error && x.rowCount > 0) && slow.results[0].sql === o.RECIPES.slow.sql[0] && slow.results[1].sql === o.RECIPES.slow.sql[1]);
-    const cpuResult = slow.results[2];
-    ok("'slow' also samples CPU use twice a few milliseconds apart and ranks the busier process first", !cpuResult.error && cpuResult.rows.length === 2 && cpuResult.rows[0].name === "HeavyApp" && cpuResult.rows[0].cpuPercent > cpuResult.rows[1].cpuPercent);
-    const mem = await o.runRecipe("jdoe-mbp", "memory");
-    ok("the memory recipe queries memory_info for live free-memory/swap figures", mem.results.length === 1 && mem.results[0].sql === o.RECIPES.memory.sql[0]);
-    const network = await o.runRecipe("jdoe-mbp", "network");
-    ok("the network recipe's fourth query joins process_open_sockets to processes, to see which app is using the network", o.RECIPES.network.sql.length === 4 && o.RECIPES.network.sql[3].includes("process_open_sockets") && network.results.length === 4);
     const bad = await o.runRecipe("jdoe-mbp", "not_a_real_recipe");
     ok("an unknown recipe name is a plain error", !!bad.error);
     const missing = await createOsctrl({ OSCTRL_API_URL: "http://localhost:4450", OSCTRL_API_USER: "wrong", OSCTRL_API_PASSWORD: "wrong" }, log).nodes().catch(e => e);
