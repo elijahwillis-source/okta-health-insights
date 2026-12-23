@@ -211,6 +211,9 @@ button:disabled{opacity:.5;cursor:not-allowed}
 .gppl{display:flex;flex-wrap:wrap;gap:8px}.gppl .chip{cursor:pointer}
 .gnew{color:var(--accent);font-size:12px;font-weight:500;margin-left:8px}
 .gsetup ol{margin:8px 0 8px 20px;padding:0;display:flex;flex-direction:column;gap:8px}.gsetup li{line-height:1.5}.gsetup code{background:var(--surface2);border:1px solid var(--border);border-radius:5px;padding:0 4px;font-size:12px;overflow-wrap:anywhere}
+.mck{padding-bottom:16px;margin-bottom:16px;border-bottom:1px solid var(--border)}.mck .gsub{font-size:13px;color:var(--muted)}.mck>.gsub,.mck>.gwarn{margin:8px 0 0}.mck [aria-disabled]{opacity:.6;cursor:default}.mckv{font-size:15px;font-weight:500;margin:16px 0 8px}
+.mckf{padding:12px 0;border-top:1px solid var(--border);font-size:13px}.mckf .rk{font-size:13px;color:var(--text);white-space:normal;align-items:baseline}.mckf p{margin:4px 0 0 14px;color:var(--text2);overflow-wrap:anywhere}.mckf p b{font-weight:500;color:var(--text)}
+.mckf+.gsec{border-top:1px solid var(--border);padding-top:16px;margin-top:4px}.mck .gsec{margin:16px 0}.mckl{justify-content:space-between;gap:16px}.mckl>span:first-child{color:var(--text2);overflow-wrap:anywhere}.mckl>span:last-child{text-align:right;font-variant-numeric:tabular-nums}.mcka{margin-top:8px}
 .gwarn{border:1px solid var(--warn);background:var(--warn-soft);border-radius:10px;padding:8px 16px;font-size:13px}
 .nlist+.lnk{display:inline-block;margin-top:12px}
 .fpill{background:var(--accent-soft);border-color:var(--accent);color:var(--accent);border-radius:8px;padding:4px 12px;font-size:13px;font-weight:500}
@@ -2786,7 +2789,7 @@ function ensureGoogleRules(){
 }
 
 /* ---------- Device health (osctrl) ---------- */
-S.d={configured:null,list:null,q:"",detail:{},loading:false,error:null,loadedAt:0};
+S.d={configured:null,list:null,q:"",detail:{},check:{},loading:false,error:null,loadedAt:0};
 const D_BAND_RK={healthy:"low",monitor:"medium",action:"high"}, D_BAND_TEXT={healthy:"Healthy",monitor:"Monitor",action:"Action recommended"};
 // osctrl's configured/not state comes from the status poll everyone already fetches every tick (cheap); only the
 // device list itself is fetched on demand. A change here (set up, or taken down) always starts a fresh load.
@@ -2809,7 +2812,7 @@ async function loadDevices(){
 const deviceKey=d=>d.uuid||d.serial||d.hostname;      // two Macs can have the same name; osctrl's own id (or the serial number) tells them apart
 function deviceDrawerBody(key){
   const det=S.d.detail[key];
-  return !det||det.loading? '<div class="empty">Loading…</div>' : det.error? '<div class="gwarn"><b>Could not load this device:</b> '+esc(det.error)+'</div>' : deviceDetailHTML(det.data);
+  return !det||det.loading? '<div class="empty">Loading…</div>' : det.error? '<div class="gwarn"><b>Could not load this device:</b> '+esc(det.error)+'</div>' : macCheckHTML(key)+deviceDetailHTML(det.data);
 }
 async function loadDeviceDetail(key){
   S.d.detail[key]={loading:true}; drawer.refresh("device",key);
@@ -2819,7 +2822,39 @@ async function loadDeviceDetail(key){
   }catch(err){ S.d.detail[key]={error:err.message}; }
   drawer.refresh("device",key);
 }
-drawer.register("device",{ redraw(){ renderDevicesView(); }, opened(key){ if(!S.d.detail[key]) loadDeviceDetail(key); },
+// "Check this Mac": the server asks the Mac, this only asks the server how far it is. A Mac answers at its next check-in, so it takes a minute or two and
+// goes on when the panel shows something else. S.d.check[key] is {data} (what the server said last) or {error}. What it means is decided in mac-checkup.js.
+const ROLE_N={user:1,admin:2,owner:3}, mayCheckMac=()=>!S.me||!S.me.assistantRole||(ROLE_N[S.me.role]||0)>=ROLE_N[S.me.assistantRole];
+const macBusy=c=>!!c&&!c.error&&(!c.data||c.data.state==="running");
+async function checkMac(key){
+  if(macBusy(S.d.check[key])) return;
+  const set=x=>{ S.d.check[key]=x; drawer.refresh("device",key); }, url="api/osctrl/devices/"+encodeURIComponent(key)+"/check"; let misses=0; set({});
+  for(let how="POST";;how="GET"){
+    let j=null, bad="";
+    try{ const r=await fetch(url,{method:how}); j=await r.json().catch(()=>({})); if(!r.ok) bad=j.error||("HTTP "+r.status); }catch(err){ bad=err.message; j=null; }
+    if(bad&&(j||how==="POST"||++misses>4)) return set({error:bad});       // one lost answer is no reason to give up on a check that is running
+    if(!bad){ misses=0; if(j.state==="none") return set({error:"The check was lost, probably because Sightline restarted."}); j.at=j.state==="done"?Date.now():0; set({data:j}); if(j.state==="done") return; }
+    await new Promise(r=>setTimeout(r,(j&&j.again)||3000));
+  }
+}
+function macCheckHTML(key){
+  if(!mayCheckMac()) return "";
+  const c=S.d.check[key], x=c&&c.data, busy=macBusy(c);
+  const btn='<button type="button" class="'+(x&&!busy?"ghost":"primary")+'" data-maccheck'+(busy?' aria-disabled="true"':"")+'>'+(busy?"Checking…":c?(c.error?"Try again":"Check again"):"Check this Mac")+'</button>';
+  const say= busy? '<p class="gsub" role="status">Waiting for the Mac: it checks in about once a minute. '+(x?x.answered+" of "+x.asked+" answers are in.":"")+'</p>'
+    : c&&c.error? '<div class="gwarn" role="status"><b>The check did not work:</b> '+esc(c.error)+'</div>'
+    : x? '<p class="gsub">Checked at '+esc(new Date(x.at).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}))+'. The Mac may have changed since.</p>'
+    : '<p class="gsub">Asks the Mac what is wrong right now: memory, stuck programs, disk, battery, heat and crashes. It takes a minute or two, and the Mac has to be awake. It shows which programs are open, so every check is written in the audit log.</p>';
+  if(!x) return '<div class="mck">'+btn+say+'</div>';
+  const mark={bad:"high",warn:"medium",ok:"low"};
+  return '<div class="mck">'+btn+say+(x.verdict? '<h3 class="mckv"'+(busy?"":' role="status"')+'>'+esc(x.verdict)+'</h3>':"")+
+    x.findings.map(f=>'<div class="mckf"><b class="rk '+mark[f.level]+'">'+esc(f.what)+'</b><p>'+esc(f.why)+'</p><p><b>Try:</b> '+esc(f.tryThis)+'</p></div>').join("")+
+    x.sections.filter(s=>s.state!=="waiting").map(s=>'<div class="gsec"><b>'+esc(s.title)+'</b>'+(s.problem? '<div class="gscope"><span class="gsub">'+(s.lines.length?"Part of this is not known. ":"Not known. ")+esc(s.problem)+'</span></div>':"")+
+      s.lines.map(l=>'<div class="gscope mckl"><span>'+esc(l[0])+'</span><span>'+esc(l[1])+'</span></div>').join("")+
+      (s.apps.length? '<div class="mcka"><span class="gsub">'+(s.key==="memory"?"Using the most memory":"Busiest programs")+'</span>'+s.apps.map(a=>'<div class="gscope mckl"><span>'+esc(a.name)+(a.note?' <span class="gsub">'+esc(a.note)+'</span>':"")+'</span><span>'+esc(a.value)+'</span></div>').join("")+(s.note?'<span class="gsub">'+esc(s.note)+'</span>':"")+'</div>':"")+'</div>').join("")+
+    '<p class="gsub">Sightline can only look: it cannot change anything on a Mac. It cannot see damage either, such as a cracked screen, a spill or a loose hinge.</p></div>';
+}
+drawer.register("device",{ redraw(){ renderDevicesView(); }, opened(key){ if(!S.d.detail[key]) loadDeviceDetail(key); }, click(ev,key){ if(ev.target.closest("[data-maccheck]")) checkMac(key); },
   content(key){ const d=(S.d.list||[]).find(x=>deviceKey(x)===key); return {title:d? d.hostname||d.serial||key : null,sub:"Device health",body:deviceDrawerBody(key)}; } });
 function deviceSetupHTML(){
   return '<div class="card"><h2>Device health</h2><p class="hint">Connect osctrl to see OS, battery, disk, uptime and installed apps for every enrolled Mac, with a 0-100 health score, and give Iris six live troubleshooting checks. Set <code>OSCTRL_API_URL</code>, <code>OSCTRL_API_USER</code> and <code>OSCTRL_API_PASSWORD</code> and redeploy. This dashboard only ever reads: the account it signs in as cannot write, carve or remediate anything.</p></div>';
@@ -2867,7 +2902,7 @@ $("#devicesView").addEventListener("input",ev=>{ if(ev.target.id==="dsearch"){ S
 S.me=null; S.rulesShared=false;
 // if the session has ended the server answers 401 with where to sign in: go there instead of showing a broken page
 (function(){ if(typeof window==="undefined"||typeof window.fetch!=="function") return; const f0=window.fetch.bind(window); window.fetch=async function(...a){ const r=await f0(...a); if(r.status===401&&!S.leaving){ try{ const j=await r.clone().json(); if(j&&j.login){ S.leaving=true; location.href=j.login+"?next="+encodeURIComponent(location.pathname); } }catch(_){} } return r; }; })();
-const ROLE_TEXT={user:"Can look at everything and ask Iris. Cannot change anything shared.",admin:"Can also manage known errors, Google app decisions and shared alert rules, and read the audit log.",owner:"Can also see how access is set up and end other people’s sessions."};
+const ROLE_TEXT={user:"Can look at everything, ask Iris and check a Mac. Cannot change anything shared.",admin:"Can also manage known errors, Google app decisions and shared alert rules, and read the audit log.",owner:"Can also see how access is set up and end other people’s sessions."};
 const roleCls=r=>r==="owner"?"approved":r==="admin"?"soon":"off";
 async function loadMe(){ try{ const r=await fetch("api/me"); if(r.ok) S.me=await r.json(); }catch(_){} renderUserChip(); }
 function renderUserChip(){
@@ -2989,12 +3024,12 @@ function renderPolicy(){
     if(S.audit===undefined){ S.audit=null; loadAudit(); }
     const f=S.auditFilter||{}, rb2=!!m.roleBased;
     body.innerHTML='<h2>Audit log</h2><p class="hint">'+(rb2? "Sign-ins, refused requests, and every change to policy and alert rules: who, what, when and from where. " : "Every change to the policy: who, what and why. ")+'A tick means the name came through your organisation’s sign-in; “unverified” means it was typed.</p>'+
-      (rb2? '<div class="fb-row" style="margin:8px 0"><label class="ctl">Show <select id="auCat" class="fin">'+[["","Everything"],["auth","Sign-ins and sessions"],["policy","Policy changes"],["alerts","Alert rule changes"],["access","Refused requests"]].map(([v,l])=>'<option value="'+v+'"'+((f.cat||"")===v?" selected":"")+'>'+l+'</option>').join("")+'</select></label><label class="ctl">Person <input type="text" id="auWho" class="fin" placeholder="email contains…" value="'+esc(f.actor||"")+'"></label></div>' : "")+
+      (rb2? '<div class="fb-row" style="margin:8px 0"><label class="ctl">Show <select id="auCat" class="fin">'+[["","Everything"],["auth","Sign-ins and sessions"],["policy","Policy changes"],["alerts","Alert rule changes"],["device","Checks of a Mac"],["access","Refused requests"]].map(([v,l])=>'<option value="'+v+'"'+((f.cat||"")===v?" selected":"")+'>'+l+'</option>').join("")+'</select></label><label class="ctl">Person <input type="text" id="auWho" class="fin" placeholder="email contains…" value="'+esc(f.actor||"")+'"></label></div>' : "")+
       (S.audit===null? '<div class="empty">Loading…</div>' : S.audit.length? '<div class="scroll"><table class="pol"><tr><th>When</th><th>Who</th><th>What</th><th>About</th>'+(rb2? '<th>From</th>':"")+'<th>Why</th></tr>'+S.audit.map(r=>
         '<tr><td class="mono">'+esc(stamp(r.ts))+'</td><td>'+esc(r.who||"—")+(r.verified? ' <span title="verified">'+CHK+'</span>' : r.who&&r.via!=="oidc"? ' <span class="who">(unverified)</span>' : "")+(r.role? ' <span class="st '+roleCls(r.role)+'">'+esc(r.role)+'</span>' : "")+'</td><td>'+(r.ok? "" : '<span class="st flagged">refused</span> ')+esc(ACTIONS[r.action]||r.action)+'</td><td>'+esc(r.about)+(r.match? '<div class="gsub">'+esc(describeMatch(r.match))+'</div>' : "")+(r.detail? '<div class="gsub">'+esc(r.detail)+'</div>' : "")+'</td>'+(rb2? '<td class="mono">'+esc(r.ip)+'</td>':"")+'<td>'+esc(r.why)+'</td></tr>').join("")+'</table></div>' : '<div class="empty">Nothing here yet.</div>');
   }
 }
-Object.assign(ACTIONS,{"auth.login":"Signed in","auth.logout":"Signed out","auth.login.failed":"Sign-in failed","auth.denied":"Sign-in refused (not in an allowed group)","auth.session.expired":"Session expired","auth.session.revoked":"Session ended by an owner","access.denied":"Refused: not allowed","alertrules.publish":"Published alert rules for everyone","alertrule.create":"Created an alert rule","alertrule.update":"Edited an alert rule","alertrule.enable":"Turned an alert rule on","alertrule.disable":"Turned an alert rule off","alertrule.delete":"Deleted an alert rule"});
+Object.assign(ACTIONS,{"device.check":"Checked a Mac","auth.login":"Signed in","auth.logout":"Signed out","auth.login.failed":"Sign-in failed","auth.denied":"Sign-in refused (not in an allowed group)","auth.session.expired":"Session expired","auth.session.revoked":"Session ended by an owner","access.denied":"Refused: not allowed","alertrules.publish":"Published alert rules for everyone","alertrule.create":"Created an alert rule","alertrule.update":"Edited an alert rule","alertrule.enable":"Turned an alert rule on","alertrule.disable":"Turned an alert rule off","alertrule.delete":"Deleted an alert rule"});
 function normAudit(r){ const a=r.actor, o=a&&typeof a==="object", x=r.after||r.before||{};
   return { ts:r.ts, who:o? (a.email||a.name||"") : (a||""), verified:o? !!a.verified : !!r.verified, role:o? (a.role||"") : "", via:o? (a.via||"") : "", action:r.action, ok:r.ok!==false, ip:r.ip||"", about:x.name||x.appName||(x.match&&x.match.include)||r.target||"", detail:r.detail||"", why:r.why||"", match:x.match||null }; }
 async function loadAudit(){

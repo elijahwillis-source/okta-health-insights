@@ -7,17 +7,21 @@
  *
  *   RECIPES[key]              { label, sql: [one statement each], read?: [how to read each answer], max?: rows shown }
  *   answerFrom(items, uuid)   this Mac's own answer in osctrl's results: { rows } or { error }, or null while it has not answered
- *   CPU_SQL, cpuBetween       processor use: the same question asked twice, and the difference
+ *   CPU_SQL, cpuBetween       processor use: the same question asked twice, and the difference: the busiest programs, the busiest apps, and the total
+ * The check-up ("Check this Mac", mac-checkup.js) asks some of the same questions and says what the answers mean.
  */
 const num = v => { const n = v === null || v === undefined || v === "" ? NaN : +v; return Number.isFinite(n) ? n : null; };
 const round1 = n => Math.round(n * 10) / 10;
 
 // the app a program belongs to: ".../Google Chrome.app/.../Google Chrome Helper" is Google Chrome. People quit apps, not helpers.
 const APP = "coalesce(regex_match(path, '/([^/]+)\\.app/', 1), name) AS app";
+// whose program it is: an app people quit themselves, a part of macOS, or something else that runs in the background (on a company Mac often a security tool)
+const KIND = "CASE WHEN path LIKE '%/Applications/%.app/%' OR path LIKE '/Users/%.app/%' THEN 'app' WHEN path = '' OR path LIKE '/System/%' OR path LIKE '/Library/Apple/%' OR path LIKE '/bin/%' OR path LIKE '/sbin/%' " +
+  "OR (path LIKE '/usr/%' AND path NOT LIKE '/usr/local/%') THEN 'macos' ELSE 'other' END";
 const sysctl = (name, field) => `(SELECT current_value FROM system_controls WHERE name = '${name}'${field ? ` AND field_name = '${field}'` : ""})`;
 
 // total_size is what Activity Monitor shows as Memory on a Mac (the "footprint"); resident_size counts shared pages once for every program
-const TOP_MEMORY = `SELECT ${APP}, count(*) AS programs, round(sum(total_size) / 1073741824.0, 2) AS memory_gb FROM processes WHERE total_size > 0 GROUP BY 1 ORDER BY sum(total_size) DESC LIMIT 10`;
+const TOP_MEMORY = `SELECT ${APP}, max(${KIND}) AS kind, count(*) AS programs, round(sum(total_size) / 1073741824.0, 2) AS memory_gb FROM processes WHERE total_size > 0 GROUP BY 1 ORDER BY sum(total_size) DESC LIMIT 10`;
 // macOS has no memory_info table (that one is Linux only). The counts are in pages; the page size and the pressure level are macOS's own.
 const MEMORY = "SELECT s.physical_memory, v.anonymous, v.purgeable, v.file_backed, v.free, v.speculative, v.wired, v.compressor, " +
   `${sysctl("hw.pagesize")} AS page_size, ${sysctl("kern.memorystatus_vm_pressure_level")} AS pressure_level, ${sysctl("vm.swapusage", "xsu_used")} AS swap_used_mb FROM virtual_memory_info v, system_info s`;
@@ -57,17 +61,19 @@ function answerFrom(items, uuid) {
 // macOS only keeps a running total per program (user_time and system_time, in milliseconds since it started), so "how busy is it now" takes two
 // samples. A Mac answers at its next check-in, about a minute apart, so the time between them comes from the Mac's own clock, inside the samples.
 const QUIET_MS = 200;   // a program that has used less than this in its whole life is left out of a sample, which halves its size
-const CPU_SQL = `SELECT pid, start_time, name, ${APP}, user_time + system_time AS cpu_ms, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) AS at_ms FROM processes WHERE user_time + system_time >= ${QUIET_MS}`;
+const CPU_SQL = `SELECT pid, start_time, name, ${APP}, ${KIND} AS kind, user_time + system_time AS cpu_ms, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) AS at_ms FROM processes WHERE user_time + system_time >= ${QUIET_MS}`;
 function cpuBetween(before, after) {
   const from = before.length ? num(before[0].at_ms) : null, to = after.length ? num(after[0].at_ms) : null, ms = to - from;
   if (from === null || to === null || ms < 1000) return { error: "The two processor samples could not be compared." };
   const key = r => r.pid + "|" + r.start_time;   // a number is used again once its program has quit, so the number alone is not the program
   const was = new Map(before.map(r => [key(r), num(r.cpu_ms) || 0]));
-  const rows = after.map(r => {
+  const all = after.map(r => {
     const newer = num(r.start_time) * 1000 >= from - 1000, had = was.has(key(r)) ? was.get(key(r)) : newer ? 0 : QUIET_MS;
     return { r, part: Math.max(0, (num(r.cpu_ms) || 0) - had) / ms };
-  }).filter(x => x.part >= 0.01).sort((a, b) => b.part - a.part).slice(0, 10).map(({ r, part }) => ({ app: r.app, program: r.name, pid: r.pid, cpuPercent: Math.round(part * 100) }));
-  return { seconds: Math.round(ms / 1000), rows };
+  }), byApp = new Map(), busiest = list => list.filter(x => x.part >= 0.01).sort((a, b) => b.part - a.part).slice(0, 10), percent = part => Math.round(part * 100);
+  for (const { r, part } of all) { const x = byApp.get(r.app) || { app: r.app, kind: r.kind, programs: 0, part: 0 }; x.programs++; x.part += part; byApp.set(r.app, x); }   // a browser is twenty programs: together they can be the busiest
+  return { seconds: Math.round(ms / 1000), totalPercent: percent(all.reduce((n, x) => n + x.part, 0)),
+    rows: busiest(all).map(({ r, part }) => ({ app: r.app, kind: r.kind, program: r.name, pid: r.pid, cpuPercent: percent(part) })), apps: busiest([...byApp.values()]).map(({ part, ...x }) => ({ ...x, cpuPercent: percent(part) })) };
 }
 
 /* ------------------------------------------------------------------------------------------------ memory and battery */
@@ -87,4 +93,4 @@ function withCapacity(b) {
   return { ...b, capacityPercent: now !== null && first ? Math.min(100, Math.round(now / first * 100)) : null };
 }
 
-module.exports = { RECIPES, answerFrom, CPU_SQL, cpuBetween, memoryNow, withCapacity };
+module.exports = { RECIPES, answerFrom, CPU_SQL, cpuBetween, MEMORY, TOP_MEMORY, KIND, memoryNow, withCapacity, num, round1 };

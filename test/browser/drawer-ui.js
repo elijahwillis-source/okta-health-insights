@@ -1,7 +1,7 @@
 // Browser test for the slide-out panel (one person, Google app, device or security finding at a time).   node test/browser/drawer-ui.js [folder for screenshots]
 //   one time:  cd test/browser && npm install && npx playwright install chromium
 // It needs no servers: page-alone.js gives the page made-up answers.
-const { open, fail, grant, device } = require("./page-alone.js"), fs = require("fs"), path = require("path");
+const { open, fail, grant, device } = require("./page-alone.js"), fs = require("fs"), path = require("path"), { readCheckup } = require("../../mac-checkup");
 const SHOTS = process.argv[2]; if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
 const shot = (page, name) => SHOTS && page.screenshot({ path: path.join(SHOTS, name + ".png") });
 let pass = 0, failed = 0; const ok = (n, c, x) => { console.log((c ? "PASS  " : "FAIL  ") + n + (!c && x !== undefined ? "  (" + JSON.stringify(x) + ")" : "")); c ? pass++ : failed++; };
@@ -70,6 +70,34 @@ const TESTS = {
     await shot(page, "device-battery");
     await row(page, "odd").click(); await t.quiet(); p = await panel(page); ok("... and says nothing about it when the Mac did not report both numbers", !/when new|4086|null|undefined/.test(p.body), p);
     ok("no errors in the page", t.errors.length === 0, t.errors); await t.close();
+  },
+  async "check this Mac"() {
+    // the answers of a Mac with a stuck app, short of memory; the words come from the real mac-checkup.js
+    const EVIL = '<img src=x onerror="window.__evil=1">', answers = { basics: { rows: [{ total_seconds: "186116", cores: "10", blocks: "59840624", blocks_available: "15171763", blocks_size: "4096" }] },
+      hardware: { rows: [{ health: "Good", cycle_count: "181", max_capacity: "4102", designed_capacity: "4629", percent_remaining: "45", state: "AC Power", macos_percent: "94", macos_health: "Good", smart: "Verified", battery_c: "24.0", hottest_c: "45.9" }] },
+      memory: { rows: [{ physical_memory: "17179869184", page_size: "16384", pressure_level: "4", swap_used_mb: "6200", anonymous: "545274", purgeable: "1859", file_backed: "69429", free: "3470", speculative: "1170", wired: "224129", compressor: "229572" }] },
+      apps: { rows: [{ app: "Google Chrome", kind: "app", programs: "21", memory_gb: "6.1" }, { app: EVIL, kind: "app", programs: "1", memory_gb: "0.9" }] }, crashes: { rows: [] }, reports: { rows: [] },
+      cpu: { seconds: 61, totalPercent: 130, rows: [{ app: "Excel", kind: "app", program: "Excel", pid: "9", cpuPercent: 99 }], apps: [{ app: "Excel", kind: "app", programs: 1, cpuPercent: 99 }] } };
+    const say = (state, part) => ({ status: 200, json: { state, device: "sam-mbp", startedAt: 1, again: 40, ...readCheckup(part) } }), some = { memory: answers.memory, apps: answers.apps }, w = world();
+    let now = () => say("running", {}); const posts = () => t.calls.filter(c => /check$/.test(c.path)).length; w.check = (q, how) => now(q, how);
+    const t = await open({ world: w, view: "devices" }), { page } = t, btn = page.locator("#idBody [data-maccheck]"); await page.waitForSelector("#devicesView tr.urow");
+    const until = re => page.waitForFunction(r => new RegExp(r).test(document.querySelector("#idBody").textContent), re.source);
+    await row(page, "sam-mbp").click(); await t.quiet(); let p = await panel(page);
+    ok("a Mac's panel has the button, says how long it takes and that it is recorded", await btn.textContent() === "Check this Mac" && /minute or two/.test(p.body) && /audit log/.test(p.body), p); ok("... and nothing is asked until someone clicks", posts() === 0); await shot(page, "check-before");
+    await btn.focus(); await page.keyboard.press("Enter"); await until(/0 of 7/); p = await panel(page); ok("a click asks the Mac, and says that it is waiting for it", /Checking/.test(await btn.textContent()) && /checks in about once a minute/.test(p.body), p.body.slice(0, 300));
+    { let twice = 0, later = 0; now = (q, how) => { if (how === "POST") twice++; else later++; return say("running", {}); }; await page.keyboard.press("Enter"); while (later < 3) await page.waitForTimeout(20); ok("a second click while it runs does nothing, and the button keeps the focus", twice === 0 && await page.evaluate(() => document.activeElement.hasAttribute("data-maccheck"))); }
+    now = () => say("running", some); await until(/run out of memory/); p = await panel(page); ok("answers show as they come in, and it does not say that the rest is fine", /2 of 7/.test(p.body) && !/Nothing looks wrong/.test(p.body)); await shot(page, "check-halfway");
+    await row(page, "jo-mbp").click(); await t.quiet(); ok("another Mac's panel shows nothing of it", !/run out of memory/.test((await panel(page)).body) && await btn.textContent() === "Check this Mac");
+    let last = 0; now = () => { last++; return say("done", answers); }; while (!last) await page.waitForTimeout(20); await t.quiet(); await row(page, "sam-mbp").click(); await t.quiet(); p = await panel(page);
+    ok("it finishes in the background: what is wrong, why, and what to try", /2 things to look at/.test(p.body) && /Excel may be stuck/.test(p.body) && /Option \+ Command \+ Esc/.test(p.body) && /quit Google Chrome first/.test(p.body), p.body.slice(0, 600));
+    ok("... the figures, with the apps that use the most", /Google Chrome\s*21 programs\s*6\.1 GB/.test(p.body) && /94% of what it did when new/.test(p.body)); ok("... and that it can only look, and cannot see damage", /cannot change anything/.test(p.body) && /crack/.test(p.body));
+    ok("a program's name is text, never a part of the page", await page.evaluate(() => !window.__evil && !document.querySelector("#idBody img")) && p.body.includes(EVIL)); await shot(page, "check-done"); await page.evaluate(() => { document.querySelector("#idBody").scrollTop = 620; }); await shot(page, "check-done-2");
+    const n = posts(); await t.refresh(); await page.waitForTimeout(150); ok("a finished check is not asked about again", posts() === n && /Excel may be stuck/.test((await panel(page)).body));
+    now = () => ({ status: 429, json: { error: "Five Macs are being checked right now." } }); await btn.click(); await until(/Five Macs/); ok("a refusal is said, and the button is back", await btn.textContent() === "Try again");
+    let gone = 0; now = (q, how) => how === "POST" ? say("running", {}) : (gone++, { status: 200, json: { state: "none" } }); await btn.click(); await until(/restarted/); ok("a check that was lost (a restart) ends, and says so", gone === 1, gone);
+    ok("no errors in the page", t.errors.length === 0, t.errors); await t.close();
+    const u = await open({ world: Object.assign(world(), { me: { role: "user", assistantRole: "admin" } }), view: "devices" }); await u.page.waitForSelector("#devicesView tr.urow"); await row(u.page, "jo-mbp").click(); await u.quiet();
+    p = await panel(u.page); ok("someone whose role may not use it does not get the button", /SER-2/.test(p.body) && !/Check this Mac/.test(p.body), p.body.slice(0, 200)); await u.close();
   },
   async "two devices with the same name"() {
     const w = world(); w.devices = [device("macbook-pro", "SER-A"), device("macbook-pro", "SER-B"), device("", "SER-C")];

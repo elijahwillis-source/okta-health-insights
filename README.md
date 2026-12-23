@@ -292,6 +292,8 @@ The **Device health** page shows every enrolled Mac from [osctrl](https://osctrl
 
 **The health score is honest about what it cannot see.** Two of its components — memory headroom and recent crashes — need osquery data this integration does not schedule a query for yet. Rather than guess, those components show as "partial" and score full marks, so a query nobody configured can never unfairly drag a device's score down; add the matching scheduled query in osctrl to make them live.
 
+**Check this Mac.** Open a Mac on the Device health page and click **Check this Mac** to find out what is wrong with it right now. Sightline asks the Mac itself and shows what stands out, why, and what to try: the apps using the most memory and processor power, programs that look stuck, apps that crashed or had to be force quit, disk space, battery wear, the drive's own health check, temperature, and how long ago it was restarted. It takes a minute or two, because a Mac checks in about once a minute, and the Mac has to be awake. It works without Iris. Sightline only looks: quitting an app or restarting is up to you. It cannot see physical damage, and "may be stuck" is a guess, because a Mac does not report which programs are not responding. The result shows which programs someone has open, so it needs the same role as Iris (`ASSISTANT_MIN_ROLE`), every check is written in the audit log, and only the person who asked sees it.
+
 **Iris can use it too.** With osctrl connected, the assistant can look up one device's full health (`lookup_device_health`) or run one of seven live, read-only troubleshooting checks on a specific device — is the disk full, why is it slow (the apps using the most memory, and the programs using the most processor time over about a minute), battery problems, network issues (including which app has open connections), is it crashing, what's installed, memory pressure (`run_device_check`) — and always says which query produced the answer. A check goes to that one Mac only and is thrown away after an hour. A Mac answers when it next checks in with osctrl, about once a minute, so allow a minute or two; one that is offline or asleep does not answer, and Iris says so.
 
 ## How the error explanations work
@@ -323,6 +325,7 @@ Events are kept in memory only, and are not written to disk. When someone uses t
 | `GET /api/slack`, `GET /api/slack/manifest`, `POST /api/slack/test` | Slack status (never the token), the app manifest, and a test message (admin and owner) |
 | `GET /api/osctrl/devices?q=…` | Device health summaries (hostname, serial, OS version, last check-in, health score) from osctrl |
 | `GET /api/osctrl/devices/<hostname-or-serial-or-uuid>` | One device's full detail: identity, OS, agent, battery, storage, uptime, apps and the health score breakdown |
+| `POST /api/osctrl/devices/<uuid>/check` | Starts "Check this Mac" (the same role as Iris; written in the audit log). `GET` on the same address tells how far it is, only to the person who asked |
 
 ## Tests
 
@@ -332,6 +335,7 @@ bash test/smoke-google.sh   # Google side: a strict fake Google that verifies th
 node test/geo-unit.js       # location rules and the Slack sender: logic, no servers
 node test/osctrl-unit.js    # device health score logic, plus the osctrl client against a mock server
 node test/mac-checks-unit.js  # the live checks on one Mac: only that Mac is asked, and its answer is read right
+node test/mac-checkup-unit.js # "Check this Mac": what it says about a Mac, and who gets to see it
 node test/mac-checks-mac.js   # the same checks asked for real on this Mac (needs osquery installed; reads only)
 bash test/smoke-geo.sh      # location alerts and Slack end to end (two servers, fake Okta, fake Slack; about 4 minutes)
 bash test/browser/run-geo-ui.sh   # the Location alerts section in a real browser (needs: cd test/browser && npm install && npx playwright install chromium)

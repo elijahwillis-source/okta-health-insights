@@ -19,7 +19,7 @@ const http = require("http");
 
 // the tables osquery 5.24.1 has on a Mac, as far as the checks use them (memory_info is Linux only)
 const MAC_TABLES = new Set(["mounts", "uptime", "processes", "battery", "interface_addresses", "routes", "dns_resolvers", "process_open_sockets", "crashes", "apps",
-  "virtual_memory_info", "system_info", "system_controls", "time", "load_average"]);
+  "virtual_memory_info", "system_info", "system_controls", "time", "load_average", "system_profiler", "temperature_sensors", "file"]);
 
 module.exports = function fake(o) {
   o = Object.assign({ macs: 120, checkin: 300, speed: 200 }, o);
@@ -59,5 +59,7 @@ module.exports = function fake(o) {
     if (res) return Q ? list(Q.items) : js(404, { error: "query not found" });
     js(404, { error: "not found" });
   }); });
-  return new Promise(done => server.listen(0, "127.0.0.1", () => { s.url = "http://127.0.0.1:" + server.address().port; s.close = () => { server.closeAllConnections(); server.close(); }; done(s); }));
+  return new Promise(done => server.listen(o.port || 0, "127.0.0.1", () => { s.url = "http://127.0.0.1:" + server.address().port; s.close = () => { server.closeAllConnections(); server.close(); }; done(s); }));
 };
+// on its own, for the shell suites: MOCK_O_PORT=4063 node test/fake-osctrl.js
+if (require.main === module) module.exports({ port: +process.env.MOCK_O_PORT || 4063 });

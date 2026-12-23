@@ -18,7 +18,8 @@ start() { local port=$1 dir=$2; shift 2; ( export $BASE PORT=$port PUBLIC_URL=ht
 signin() { curl -s "$M/_user?email=$2&name=$(echo "$3" | sed 's/ /%20/g')&groups=$4" >/dev/null; rm -f "$1"; curl -s -L -c "$1" -b "$1" -o /dev/null -w "%{http_code}" "$U/login"; }
 me() { curl -s -b "$1" $U/api/me; }
 mode() { curl -s "$M/_mode?m=$1" >/dev/null; }
-start 8060 $D1 AUDIT_STDOUT=true
+MOCK_O_PORT=4063 node test/fake-osctrl.js >/dev/null 2>&1 & PIDS+=($!)
+start 8060 $D1 AUDIT_STDOUT=true ASSISTANT_MIN_ROLE=admin OSCTRL_API_URL=http://localhost:4063 OSCTRL_API_USER=ai-readonly OSCTRL_API_PASSWORD=x OSCTRL_QUERY_POLL_MS=500 OSCTRL_CPU_SAMPLE_MS=1000
 
 echo "--- the front door ---"
 check "a page request without a session is sent to sign in"          "location: /login?next=%2f" "$(curl -s -D - -o /dev/null $U/ | tr -d '\r' | tr 'A-Z' 'a-z')"
@@ -103,6 +104,19 @@ AID=$(echo "$ACC" | jq_ 'j.sessions.find(s=>s.email==="admin@x.test").id')
 check "an admin cannot end sessions (403)"                           403 "$(code -b $J/admin -X DELETE $U/api/sessions/$AID)"
 check "an owner can end someone's session"                           200 "$(code -b $J/owner -X DELETE $U/api/sessions/$AID)"; check "... and that person is signed out at once" 401 "$(code -b $J/admin $U/api/me)"
 check "ending a session that is gone says so (404)"                  404 "$(code -b $J/owner -X DELETE $U/api/sessions/$AID)"
+
+echo "--- checking a Mac shows which programs someone has open: who may, and is it written down ---"
+signin $J/mac mac@x.test "Mac Admin" sightline-admins >/dev/null; CK=$U/api/osctrl/devices/UUID-077/check
+check "without a session: refused"                                   401 "$(code -X POST $CK)"
+check "someone whose role may not use Iris may not check a Mac either" 403 "$(code -b $J/user -X POST $CK)"; check "... nor read a result" 403 "$(code -b $J/user $CK)"
+check "another site cannot make this browser do it"                  403 "$(code -b $J/mac -X POST -H 'origin: https://evil.example' $CK)"
+check "a Mac that does not exist"                                    404 "$(code -b $J/mac -X POST $U/api/osctrl/devices/no-such-mac/check)"
+check "nothing so far has been written down as a check"              0 "$(curl -s -b $J/owner "$U/api/audit?cat=device" | jq_ 'j.rows.length')"
+check "an admin may: it starts at once"                              '"state":"running","device":"mac-077"' "$(curl -s -b $J/mac -X POST $CK)"
+check "someone else who opens the same Mac is not shown the result"  '"state":"none"' "$(curl -s -b $J/owner $CK)"
+for i in $(seq 1 40); do R=$(curl -s -b $J/mac $CK); [[ "$R" == *'"state":"done"'* ]] && break; sleep 0.3; done
+check "the answer names the busy program"                            "VideoCall may be stuck" "$R"
+A=$(curl -s -b $J/owner "$U/api/audit?cat=device"); check "the audit log says who checked which Mac, once" "mac@x.test device.check mac-077 1" "$(echo "$A" | jq_ '[j.rows[0].actor.email,j.rows[0].action,j.rows[0].target,j.rows.length].join(" ")')"
 
 echo "--- other sites, and the shared password ---"
 check "a request from another site is refused (403)"                 403 "$(code -b $J/owner -X POST -H "$H" -H "Origin: http://evil.example" -d "$RULE" $U/api/policy/suppressions)"

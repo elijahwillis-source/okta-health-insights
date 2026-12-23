@@ -34,7 +34,7 @@
  * and keeps going with whatever is actually there, instead of throwing, so a field-name mismatch degrades a
  * value to "unknown" rather than breaking the page. Fix the field list here once the live API has been seen.
  */
-const { RECIPES, answerFrom, CPU_SQL, cpuBetween, withCapacity } = require("./mac-checks");
+const { RECIPES, answerFrom, CPU_SQL, cpuBetween, withCapacity } = require("./mac-checks"), { createCheckups } = require("./mac-checkup");
 
 // the osquery scheduled queries this depends on (see the integration spec, section 6) — add these in the
 // osctrl UI (Environments > corp > Configuration > Schedule) or the matching part of the health score stays "unknown"
@@ -374,11 +374,13 @@ function createOsctrl(env, log) {
     const n = a.rows.length, note = [a.note, !n && !a.note ? "The Mac answered: there is nothing to list." : "", n > max ? "Only the first " + max + " of " + n + " are shown." : ""].filter(Boolean).join(" ");
     return { sql, note: note || undefined, rowCount: n, rows: a.rows.slice(0, max) };
   }
-  async function cpuNow(n) {
+  async function cpuSamples(n) {
     const first = await ask(n, CPU_SQL); if (!first.rows) return first;
     await new Promise(res => setTimeout(res, cfg.cpuSampleMs));
-    const second = await ask(n, CPU_SQL); if (!second.rows) return second;
-    const r = cpuBetween(first.rows, second.rows); if (r.error) return r;
+    const second = await ask(n, CPU_SQL); return second.rows ? cpuBetween(first.rows, second.rows) : second;
+  }
+  async function cpuNow(n) {
+    const r = await cpuSamples(n); if (!r.rows) return r;
     return { rows: r.rows, note: "Processor use over " + r.seconds + " seconds, busiest first. 100% is one processor core kept fully busy." + (r.rows.length ? "" : " No program used as much as 1%.") };
   }
   // Run one of the checks on one device. Each of its queries is sent and answered on its own, side by side, and reported on its own.
@@ -390,8 +392,12 @@ function createOsctrl(env, log) {
     return { device: r.node.hostname || r.node.serial || r.node.uuid, recipe: recipe.label, results: await Promise.all(tasks) };
   }
 
+  // "Check this Mac": every question at once, for the person who asked (mac-checkup.js). start returns at once; checkup tells how far it is, or null
+  const checkups = createCheckups({ ask, cpu: cpuSamples, every: cfg.queryPollMs });
+  async function startCheckup(deviceQuery, who) { const r = await resolveDevice(deviceQuery); return r.error ? r : checkups.start(r.node, who); }
+
   return {
-    configured, RECIPES,
+    configured, RECIPES, startCheckup, checkup: checkups.get,
     status() { return { configured, env: cfg.envName, lastOk: st.lastOk, lastError: st.lastError, loginFailures: st.loginFailures }; },
     nodes, resolveDevice, deviceSummaries, deviceDetail, runRecipe,
     _state: st, _scoreDevice: scoreDevice, _normalizeNode: normalizeNode, _resultsOf: resultsOf

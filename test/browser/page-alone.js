@@ -16,7 +16,7 @@ const grant = (minutesAgo, who, app, scopes, more) => Object.assign({ id: "g" + 
 const device = (hostname, serial, more) => Object.assign({ hostname, serial, uuid: "uuid-" + serial, platform: "darwin", platformVersion: "15.1", lastSeen: new Date(NOW - 6e5).toISOString(), healthScore: 92, healthBand: "healthy" }, more);
 
 async function open({ world = {}, view = "overview", width = 1440, height = 900, reducedMotion = "reduce" } = {}) {
-  const w = Object.assign({ events: [], google: [], devices: [], spray: [], compromised: [], approvals: [], suppressions: [], alerts: [], slack: null, assistant: true, deviceWait: () => null, explain: () => "What it means." }, world), calls = [];
+  const w = Object.assign({ events: [], google: [], devices: [], spray: [], compromised: [], approvals: [], suppressions: [], alerts: [], slack: null, assistant: true, deviceWait: () => null, check: () => ({ status: 200, json: { state: "none" } }), me: {}, explain: () => "What it means." }, world), calls = [];
   const browser = await chromium.launch(), ctx = await browser.newContext({ viewport: { width, height }, colorScheme: "light", reducedMotion }), page = await ctx.newPage(), errors = [];
   await ctx.addInitScript(() => { try { localStorage.setItem("okta.pname", JSON.stringify("Dana Admin")); } catch (e) { /* ignore */ } });
   // how many answers the page is waiting for or still reading (see quiet, below)
@@ -25,7 +25,7 @@ async function open({ world = {}, view = "overview", width = 1440, height = 900,
   page.setDefaultTimeout(5000); page.on("pageerror", e => errors.push(e.message)); await page.clock.setFixedTime(NOW);
   if (process.env.SLOW) await (await ctx.newCDPSession(page)).send("Emulation.setCPUThrottlingRate", { rate: +process.env.SLOW });      // SLOW=8: as if the computer were 8 times slower
   const answers = {
-    "/api/me": () => ({ authenticated: true, name: "Open access", email: "", role: "owner", via: "open", roleBased: false, assistantRole: "user" }),
+    "/api/me": () => Object.assign({ authenticated: true, name: "Open access", email: "", role: "owner", via: "open", roleBased: false, assistantRole: "user" }, w.me),
     "/api/status": () => ({ live: true, org: "example", assistant: w.assistant, serverTime: NOW, eventCount: w.events.length, appCount: 0, lastPollOk: new Date(NOW).toISOString(), lastError: null, catchingUp: false, lookbackDays: 7, catchUp: { headCaughtUp: true, historyDone: true, pct: 100 }, lookup: true, appLookup: true,
       google: { configured: w.google.length > 0, admin: "admin@example.com", events: w.google.length, lookbackDays: 30, newest: NOW, seq: w.google.length, epoch: 1 }, osctrl: { configured: w.devices.length > 0 }, slack: { configured: !!w.slack } }),
     "/api/events": () => ({ serverTime: NOW, total: w.events.length, events: w.events }),
@@ -43,6 +43,8 @@ async function open({ world = {}, view = "overview", width = 1440, height = 900,
     const u = new URL(route.request().url()), p = u.pathname;
     if (p.startsWith("/api/")) {
       const body = route.request().postDataJSON(); calls.push({ path: p, search: u.search, body });
+      const ck = /^\/api\/osctrl\/devices\/([^/]+)\/check$/.exec(p);      // "Check this Mac": w.check(which, "POST" or "GET") gives { status, json }
+      if (ck) return route.fulfill(await hold(w.check(decodeURIComponent(ck[1]), route.request().method()))).catch(() => {});
       const dv = /^\/api\/osctrl\/devices\/(.+)$/.exec(p);
       if (dv) { const q = decodeURIComponent(dv[1]), a = oneDevice(q); await hold(w.deviceWait(q)); return route.fulfill(a).catch(() => {}); }
       if (p === "/api/explain-error") return route.fulfill({ json: { text: await hold(w.explain(body)), cached: false } }).catch(() => {});

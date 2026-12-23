@@ -318,7 +318,9 @@ function noteApp(e) {
 // Her instructions, her tools and the loop that talks to Claude live in iris.js (tested in test/iris-unit.js). This is all she can reach.
 const { createIris, createTools, createClaude } = require("./iris.js");
 const irisTools = createTools({ events: () => state.events, apps: () => state.apps, appsSeen: () => state.appSeen.values(), searchUser: userSearchCached, searchApp: appSearchCached, sweep: suspiciousActivitySearch,
-  googleEvents: () => google.events({}), approvals: () => policy.approvals(), supOf, osctrl });
+  googleEvents: () => google.events({}), approvals: () => policy.approvals(), supOf, osctrl, onDeviceCheck: recordDeviceCheck });
+// Every live check of a Mac is written down, by whoever asked and whichever way: the answer shows which programs someone has open
+function recordDeviceCheck({ actor, device, check, by }) { audit.write({ cat: "device", action: "device.check", actor, ip: actor && actor.ip, ua: actor && actor.ua, target: device, detail: "Looked at: " + check + (by ? ", through " + by : "") }); }
 const iris = createIris({ claude: createClaude({ key: cfg.anthropicKey, url: cfg.anthropicUrl, model: cfg.model, log }), tools: irisTools, log });
 
 /* ------------------------------------------------------------- diagnostics */
@@ -373,6 +375,7 @@ function makeLimiter(max) {
 }
 const lookupRateOk = makeLimiter(30);
 const osctrlRateOk = makeLimiter(20);   // device lookups can themselves be slow (a live recipe waits up to 2 minutes), so a shared cap is the backstop against piling up calls to osctrl
+const checkRateOk = makeLimiter(6);     // "Check this Mac" sends eight queries to one Mac
 const securityRateOk = makeLimiter(10);   // an org-wide, up-to-90-day security sweep is the most expensive live lookup in the app
 const rateOk = makeLimiter(20);    // the assistant
 const policyRateOk = makeLimiter(60);
@@ -480,6 +483,22 @@ const server = http.createServer(async (req, res) => {
       try { return send(req, res, 200, { devices: await osctrl.deviceSummaries(url.searchParams.get("q") || "") }); }
       catch (err) { return send(req, res, 502, { error: "osctrl lookup failed: " + String(err.message || err).slice(0, 200) }); }
     }
+    // "Check this Mac" (mac-checkup.js): POST asks the Mac, GET tells how far it is. The answer shows which programs someone has open, so it takes the same
+    // role as Iris, everyone who asks is written in the audit log, and a result is given only to the people who asked for it.
+    { const m = /^\/api\/osctrl\/devices\/([^/]+)\/check$/.exec(url.pathname);
+      if (m && (req.method === "POST" || req.method === "GET")) {
+        if (!osctrl.configured) return send(req, res, 404, { error: "Device health (osctrl) is not connected (OSCTRL_API_URL, OSCTRL_API_USER and OSCTRL_API_PASSWORD are not set)." });
+        if (!auth.roleAtLeast(who, cfg.assistantRole)) return forbid(cfg.assistantRole);
+        if (req.method === "POST" && !checkRateOk(rateKeyOf(req))) return send(req, res, 429, { error: "Too many checks — try again in a minute." });
+        try {
+          const key = decodeURIComponent(m[1]), a = actorOf(req), asker = a.verified ? a.name : rateKeyOf(req);
+          if (req.method === "GET") return send(req, res, 200, osctrl.checkup(key, asker) || { state: "none" });
+          const r = await osctrl.startCheckup(key, asker);
+          if (r.error) return send(req, res, r.busy ? 429 : 404, { error: r.error });
+          recordDeviceCheck({ actor: a, device: r.device, check: "everything (Check this Mac)" });
+          return send(req, res, 200, r);
+        } catch (err) { return send(req, res, 502, { error: "osctrl did not answer: " + String(err.message || err).slice(0, 200) }); }
+      } }
     { const m = req.method === "GET" && /^\/api\/osctrl\/devices\/(.+)$/.exec(url.pathname);
       if (m) {
         if (!osctrl.configured) return send(req, res, 404, { error: "Device health (osctrl) is not connected (OSCTRL_API_URL, OSCTRL_API_USER and OSCTRL_API_PASSWORD are not set)." });
@@ -540,7 +559,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && url.pathname === "/api/chat") {
       if (!rateOk(rateKeyOf(req))) return send(req, res, 429, { error: "Too many assistant requests — try again in a minute." });
       const body = await readBody(req);
-      return send(req, res, 200, { text: await iris.chat(body) });
+      return send(req, res, 200, { text: await iris.chat(body, { actor: actorOf(req) }) });
     }
 
     // ---- policy: shared known-error rules and Google app decisions
