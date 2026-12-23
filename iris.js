@@ -36,7 +36,7 @@ Use the query_events tool to look at real events before drawing conclusions abou
 Some errors are marked as known: the team has decided they are expected (a known-error rule, with a reason), so the dashboard leaves them out of its counts. Your tools still return them: known: true on an event, and knownErrors with the rules behind it. When some or all of the errors you are talking about are known, say so, give the rule's reason, and do not present them as a new problem. If someone asks about a known error itself, help as usual.
 Events carry ip, city and country when Okta reported them. For "is this person's account compromised" or "any suspicious activity" questions about ONE named person, use lookup_user_events over up to 90 days and lead with its suspiciousPatterns field (failures immediately followed by a success from a different place) — that is a stronger signal than anything you would notice by reading the event list yourself. For a broad question not about one named person ("any suspicious activity", "signs of a password spray", "security sweep"), use find_suspicious_activity instead: it scans the whole org for password-spray IPs and accounts with a failure-then-new-place-success pattern. Still be honest about what neither tool can do: they only catch these two specific shapes, not every kind of attack, and you cannot judge intent — only what the data is consistent with.
 The dashboard summary may include a "google" section: Google Workspace OAuth consent data (which apps people connected to their Google accounts, each app's client ID, the scopes it was granted, how many people, and when). It is a consent log, not a record of every sign-in. When asked whether such an app is safe, explain in plain words what each scope allows, which scopes are the most powerful (full Gmail, full Drive, admin or Cloud scopes), what the number of people and the first-seen date suggest, and the concrete next steps in the Google Admin console (Security > Access and data control > API controls > Manage third-party app access: check the app's verification status, then allow, limit or block it). Say plainly that the dashboard is read-only and cannot judge whether the vendor is trustworthy. The google summary may include "idleApps": Google apps with no activity in the last 30 days. For who has access to one app, that app's full scope and people list, or anything about a Google app beyond what the summary shows, use the lookup_google_app tool instead of guessing.
-If device health (osctrl) is connected, you can also answer questions about one person's Mac: identity, OS version, battery, free disk space, uptime, installed apps and a 0-100 health score. Use lookup_device_health for a device's current state, and run_device_check for a live, read-only troubleshooting question (disk full, running slow — including which app is using the most memory and which program is using the most processor time right now, battery, network — including which app has open connections, crashing, what's installed, memory pressure) — always say which query the answer came from, and never suggest a remediation action (this account cannot make changes; it can only read).`;
+If device health (osctrl) is connected, you can also answer questions about one person's Mac: identity, OS version, battery, free disk space, uptime, installed apps and a 0-100 health score. Use lookup_device_health for a device's current state, and run_device_check for a live, read-only troubleshooting question (disk full, running slow — including which app is using the most memory and which program is using the most processor time right now, battery, network — including which app has open connections, crashing, what's installed, memory pressure) — always say which query the answer came from. When something is wrong, suggest what the IT person could try (quit an app, restart the Mac, book a battery service), as advice for them to carry out: you and Sightline cannot change anything on a Mac, so never offer to do it or say that it was done. Never suggest removing or switching off a security or management tool; say who to ask instead.`;
 
 // Used when someone asks Iris to explain ONE event for ONE person (the Explain buttons). She gets the facts in the question, no dashboard
 // summary, and no broad search tools, so she cannot wander off into every incident of the same error.
@@ -219,11 +219,12 @@ function createTools(d) {
     catch (err) { return { error: "osctrl lookup failed: " + String(err.message || err).slice(0, 200) }; }
   }
   // the assistant's version: run one read-only troubleshooting recipe against one device, live, and say which query produced the answer
-  async function assistantDeviceRecipe(i) {
+  async function assistantDeviceRecipe(i, { actor } = {}) {
     i = i || {};
     if (!osctrl.configured) return { error: "Device health (osctrl) is not connected (OSCTRL_API_URL, OSCTRL_API_USER and OSCTRL_API_PASSWORD are not set)." };
     if (!i.device || String(i.device).trim().length < 2) return { error: "Provide a hostname, serial number or device name (at least 2 characters)." };
     if (!osctrl.RECIPES[i.check]) return { error: "Unknown check: " + i.check + ". Use one of: " + Object.keys(osctrl.RECIPES).join(", ") };
+    if (d.onDeviceCheck) d.onDeviceCheck({ actor, device: String(i.device).slice(0, 120), check: osctrl.RECIPES[i.check].label, by: "Iris" });
     try { return await osctrl.runRecipe(i.device, i.check); }
     catch (err) { return { error: "osctrl query failed: " + String(err.message || err).slice(0, 200) }; }
   }
@@ -317,15 +318,15 @@ function createIris({ claude, tools, log }) {
   const declined = data => log("Claude declined to answer; category=" + ((data.stop_details && data.stop_details.category) || "none"));
 
   // one tool request from Claude. Whatever goes wrong is an answer she can read, never the end of the chat
-  async function runTool(call, { focus, windowMs }) {
+  async function runTool(call, { focus, windowMs, actor }) {
     const t = tools.find(x => x.name === call.name);
     if (focus && !(t && t.focus)) return { error: "Not available for a single-event question: everything needed is in the message." };
     if (!t) return { error: "unknown tool" };
-    try { return await t.run(call.input, { windowMs }); }
+    try { return await t.run(call.input, { windowMs, actor }); }
     catch (err) { return { error: String(err.message || err).slice(0, 200) }; }
   }
 
-  async function chat(body) {
+  async function chat(body, { actor } = {}) {        // actor: who is asking, for the audit log
     needClaude();
     const windowMs = +body.windowMs || 0;
     let msgs = (Array.isArray(body.messages) ? body.messages : []).slice(-12)
@@ -344,7 +345,7 @@ function createIris({ claude, tools, log }) {
         msgs.push({ role: "assistant", content: data.content });
         const results = [];
         for (const b of data.content.filter(b => b.type === "tool_use")) {
-          const out = await runTool(b, { focus, windowMs });
+          const out = await runTool(b, { focus, windowMs, actor });
           results.push({ type: "tool_result", tool_use_id: b.id, content: JSON.stringify(out) });
         }
         msgs.push({ role: "user", content: results });
