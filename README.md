@@ -290,7 +290,9 @@ The **Device health** page shows every enrolled Mac from [osctrl](https://osctrl
 
 **Setup.** Create a read-only service account in osctrl, then set `OSCTRL_API_URL`, `OSCTRL_API_USER` and `OSCTRL_API_PASSWORD` and redeploy. If osctrl sits behind your own internal CA, trust it with `NODE_EXTRA_CA_CERTS` (the Dockerfile already does this for the certificate in this repo) — never disable certificate verification instead. In the osctrl UI, add the scheduled queries listed in `sightline-osctrl-integration.md` (system info, battery, root disk, OS version, uptime, apps) so the health score stays fresh without Sightline polling devices on demand.
 
-**The health score is honest about what it cannot see.** Two of its components — memory headroom and recent crashes — need osquery data this integration does not schedule a query for yet. Rather than guess, those components show as "partial" and score full marks, so a query nobody configured can never unfairly drag a device's score down; add the matching scheduled query in osctrl to make them live.
+**The health score is honest about what it cannot see.** Two of its components — memory headroom and recent crashes — need osquery data this integration does not schedule a query for yet. Those show as not reported and are not held against the device. When osctrl does not hand over a device's readings, there is no score at all: the page says **Couldn't check**, never "100, Healthy", and a device that was only just enrolled says **No data yet**. A Mac's macOS version is compared with the other Macs only.
+
+**Any number of Macs.** The list shows every enrolled device. The names come at once and the scores follow, a few devices at a time, so a large fleet does not flood osctrl. The search looks through the whole fleet, also by serial number and user name.
 
 **Check this Mac.** Open a Mac on the Device health page and click **Check this Mac** to find out what is wrong with it right now. Sightline asks the Mac itself and shows what stands out, why, and what to try: the apps using the most memory and processor power, programs that look stuck, apps that crashed or had to be force quit, disk space, battery wear, the drive's own health check, temperature, and how long ago it was restarted. It takes a minute or two, because a Mac checks in about once a minute, and the Mac has to be awake. It works without Iris. Sightline only looks: quitting an app or restarting is up to you. It cannot see physical damage, and "may be stuck" is a guess, because a Mac does not report which programs are not responding. The result shows which programs someone has open, so it needs the same role as Iris (`ASSISTANT_MIN_ROLE`), every check is written in the audit log, and only the person who asked sees it.
 
@@ -323,7 +325,7 @@ Events are kept in memory only, and are not written to disk. When someone uses t
 | `POST /api/geo/preview` | `{rule}`: what a location rule would have caught in the data held (admin and owner) |
 | `PUT /api/policy/geo-rules` | `{baseVersion, rules, why}`: save the location rules; needs a reason, audited (admin and owner) |
 | `GET /api/slack`, `GET /api/slack/manifest`, `POST /api/slack/test` | Slack status (never the token), the app manifest, and a test message (admin and owner) |
-| `GET /api/osctrl/devices?q=…` | Device health summaries (hostname, serial, OS version, last check-in, health score) from osctrl |
+| `GET /api/osctrl/devices?q=…` | Every device from osctrl that fits `q` (hostname, serial, OS version, last check-in, health). `left` says how many are still being looked at: ask again until it is 0 |
 | `GET /api/osctrl/devices/<hostname-or-serial-or-uuid>` | One device's full detail: identity, OS, agent, battery, storage, uptime, apps and the health score breakdown |
 | `POST /api/osctrl/devices/<uuid>/check` | Starts "Check this Mac" (the same role as Iris; written in the audit log). `GET` on the same address tells how far it is, only to the person who asked |
 
@@ -333,7 +335,8 @@ Events are kept in memory only, and are not written to disk. When someone uses t
 bash test/smoke.sh          # Okta side: server, endpoints, lookups, assistant (fake Okta, fake Anthropic)
 bash test/smoke-google.sh   # Google side: a strict fake Google that verifies the signed sign-in
 node test/geo-unit.js       # location rules and the Slack sender: logic, no servers
-node test/osctrl-unit.js    # device health score logic, plus the osctrl client against a mock server
+node test/osctrl-unit.js    # device health: what the readings mean, the score, and a fleet of 1,200 Macs against a fake osctrl
+node test/osctrl-session-unit.js # signing in to osctrl: thrown out, wrong password, no answer
 node test/mac-checks-unit.js  # the live checks on one Mac: only that Mac is asked, and its answer is read right
 node test/mac-checkup-unit.js # "Check this Mac": what it says about a Mac, and who gets to see it
 node test/mac-checks-mac.js   # the same checks asked for real on this Mac (needs osquery installed; reads only)
