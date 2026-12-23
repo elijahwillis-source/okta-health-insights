@@ -63,6 +63,14 @@ const TESTS = {
     await row(page, "jo-mbp").focus(); await page.keyboard.press("Enter"); await t.quiet(); ok("Enter on a row opens it", (await panel(page) || {}).title === "jo-mbp");
     ok("no errors in the page", t.errors.length === 0, t.errors); await t.close();
   },
+  async "a battery that has worn"() {
+    const w = world(), b = { health: "Good", cycle_count: "180", max_capacity: "4086", designed_capacity: "4629" }; w.devices = [device("worn", "SER-1", { battery: { ...b, capacityPercent: 88 } }), device("odd", "SER-2", { battery: { health: "Good", max_capacity: "4086", capacityPercent: null } })];
+    const t = await open({ world: w, view: "devices" }), { page } = t; await page.waitForSelector("#devicesView tr.urow"); await row(page, "worn").click(); await t.quiet(); let p = await panel(page);
+    ok("a battery says how much it still holds, in percent of new and in mAh", /88% of what it held when new \(4086 of 4629 mAh\)/.test(p.body) && !/4086%/.test(p.body), p);
+    await shot(page, "device-battery");
+    await row(page, "odd").click(); await t.quiet(); p = await panel(page); ok("... and says nothing about it when the Mac did not report both numbers", !/when new|4086|null|undefined/.test(p.body), p);
+    ok("no errors in the page", t.errors.length === 0, t.errors); await t.close();
+  },
   async "two devices with the same name"() {
     const w = world(); w.devices = [device("macbook-pro", "SER-A"), device("macbook-pro", "SER-B"), device("", "SER-C")];
     const t = await open({ world: w, view: "devices" }), { page } = t; await page.waitForSelector("#devicesView tr.urow");

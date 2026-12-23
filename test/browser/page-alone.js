@@ -37,7 +37,7 @@ async function open({ world = {}, view = "overview", width = 1440, height = 900,
   };
   // the device list and one device: a name that fits several devices is refused, as the real server does
   const oneDevice = q => { const m = w.devices.filter(d => [d.uuid, d.hostname, d.serial].includes(q));
-    return m.length === 1 ? { status: 200, json: { identity: m[0], os: { version: m[0].platformVersion }, health: { score: m[0].healthScore, band: m[0].healthBand, parts: {} } } } : { status: 404, json: { error: m.length ? "Several devices match that." : "No enrolled device matching that was found." } }; };
+    return m.length === 1 ? { status: 200, json: { identity: m[0], os: { version: m[0].platformVersion }, battery: m[0].battery || null, health: { score: m[0].healthScore, band: m[0].healthBand, parts: {} } } } : { status: 404, json: { error: m.length ? "Several devices match that." : "No enrolled device matching that was found." } }; };
   let held = 0; const hold = async x => { if (!x || !x.then) return x; held++; try { return await x; } finally { held--; } };      // an answer the test keeps back until it says so
   await page.route("**/*", async route => {
     const u = new URL(route.request().url()), p = u.pathname;
