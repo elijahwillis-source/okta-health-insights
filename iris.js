@@ -283,7 +283,7 @@ function createTools(d) {
     run: assistantGoogleLookup
   }, {
     name: "lookup_device_health",
-    description: "Look up ONE enrolled Mac by hostname, serial number or device name. Returns identity, OS version, agent (osquery) status, battery, free disk space, uptime, installed apps and a 0-100 health score with its breakdown. Use this for 'how is [person]'s laptop doing' type questions.",
+    description: "Look up ONE enrolled Mac by hostname, serial number or device name. Returns identity, OS version, agent (osquery) status, battery, free disk space, uptime, installed apps and a 0-100 health score with its breakdown. When the score is null, the health is not known (health.why says why, notRead lists what could not be fetched): say that, never that it is healthy. Use this for 'how is [person]'s laptop doing' type questions.",
     input_schema: {
       type: "object",
       properties: { device: { type: "string", description: "Hostname, serial number, or a name/person that identifies the device" } },

@@ -1012,7 +1012,7 @@ function render(){
 
   renderAppsPanel(C);
   renderDataSrc(); renderFilterBars(); renderErrorsView(C);
-  evaluateAlerts(C); renderBell(); renderLatestAlerts(); renderPolicyBadge(); if(S.view==="policy") renderPolicy(); if(S.view==="google") renderGoogleView(true); if(S.view==="devices") renderDevicesView(true); if(S.view==="overview") renderSecuritySignals(); if(S.view==="integrations"){ const a=document.activeElement; if(!(a&&a.closest&&a.closest("#view-integrations input"))) renderIntegrations(); }          // keep the status chips current, but never while someone is typing
+  evaluateAlerts(C); renderBell(); renderLatestAlerts(); renderPolicyBadge(); if(S.view==="policy") renderPolicy(); if(S.view==="google") renderGoogleView(true); if(S.view==="devices") renderDevicesView(); if(S.view==="overview") renderSecuritySignals(); if(S.view==="integrations"){ const a=document.activeElement; if(!(a&&a.closest&&a.closest("#view-integrations input"))) renderIntegrations(); }          // keep the status chips current, but never while someone is typing
   updateFilterPill();
 
   renderTimeline(C);
@@ -2789,25 +2789,33 @@ function ensureGoogleRules(){
 }
 
 /* ---------- Device health (osctrl) ---------- */
-S.d={configured:null,list:null,q:"",detail:{},check:{},loading:false,error:null,loadedAt:0};
-const D_BAND_RK={healthy:"low",monitor:"medium",action:"high"}, D_BAND_TEXT={healthy:"Healthy",monitor:"Monitor",action:"Action recommended"};
+S.d={configured:null,list:null,total:0,left:0,cap:100,run:0,q:"",detail:{},check:{},loading:false,error:null,loadedAt:0};
+const D_BAND_RK={healthy:"low",monitor:"medium",action:"high"}, D_BAND_TEXT={healthy:"Healthy",monitor:"Monitor",action:"Action recommended",new:"No data yet"};
+// a device's health in words. Without a score it is not known, and then it never says "Healthy"
+const dHealth=h=>(h.score==null?"":h.score+", ")+(D_BAND_TEXT[h.band]||"Couldn't check");
 // osctrl's configured/not state comes from the status poll everyone already fetches every tick (cheap); only the
 // device list itself is fetched on demand. A change here (set up, or taken down) always starts a fresh load.
 function setDeviceConfigured(on){
   on=!!on; if(S.d.configured===on) return;
-  S.d.configured=on; S.d.list=null; S.d.detail={}; S.d.error=null;
+  S.d.configured=on; S.d.list=null; S.d.detail={}; S.d.error=null; S.d.run++;
   if(drawer.isOpen("device")) drawer.close();
   if(S.view==="devices") renderDevicesView();
 }
+// The names come at once. The scores follow, a few devices at a time, so this asks again until none is `left`.
 async function loadDevices(){
   if(!S.d.configured) return;
-  S.d.loading=true; renderDevicesView();
-  try{
-    const r=await fetch("api/osctrl/devices"+(S.d.q?"?q="+encodeURIComponent(S.d.q):""));
-    if(!r.ok){ const j=await r.json().catch(()=>({})); S.d.error=j.error||("HTTP "+r.status); }
-    else { const j=await r.json(); S.d.list=j.devices||[]; S.d.error=null; }
-  }catch(err){ S.d.error=err.message; }
-  S.d.loading=false; S.d.loadedAt=Date.now(); renderDevicesView();
+  const run=++S.d.run; let misses=0; S.d.loading=true; renderDevicesView();
+  for(;;){
+    let j={}, bad="";
+    try{ const r=await fetch("api/osctrl/devices"+(S.d.q?"?q="+encodeURIComponent(S.d.q):"")); j=await r.json().catch(()=>({})); if(!r.ok) bad=j.error||("HTTP "+r.status); }catch(err){ bad=err.message; }
+    if(run!==S.d.run) return;                                   // a newer search or a Refresh has taken over
+    const more= bad? !S.d.loading&&++misses<5 : j.left>0;       // one lost answer on the way is not worth a message
+    if(!bad){ misses=0; S.d.list=j.devices||[]; S.d.total=j.total||0; S.d.left=j.left||0; S.d.error=null; S.d.loadedAt=Date.now(); }
+    else if(!more){ S.d.error=bad; S.d.left=0; }
+    S.d.loading=false; renderDevicesView();
+    if(!more) return;
+    await new Promise(r=>setTimeout(r,1500));
+  }
 }
 const deviceKey=d=>d.uuid||d.serial||d.hostname;      // two Macs can have the same name; osctrl's own id (or the serial number) tells them apart
 function deviceDrawerBody(key){
@@ -2819,6 +2827,7 @@ async function loadDeviceDetail(key){
   try{
     const r=await fetch("api/osctrl/devices/"+encodeURIComponent(key)), j=await r.json().catch(()=>({}));
     S.d.detail[key]= r.ok? {data:j} : {error:j.error||("HTTP "+r.status)};
+    const row= r.ok&&(S.d.list||[]).find(x=>deviceKey(x)===key); if(row&&j.health){ row.health=j.health; renderDevicesView(); }      // the newest answer counts, so the list and the panel say the same
   }catch(err){ S.d.detail[key]={error:err.message}; }
   drawer.refresh("device",key);
 }
@@ -2857,26 +2866,26 @@ function macCheckHTML(key){
 drawer.register("device",{ redraw(){ renderDevicesView(); }, opened(key){ if(!S.d.detail[key]) loadDeviceDetail(key); }, click(ev,key){ if(ev.target.closest("[data-maccheck]")) checkMac(key); },
   content(key){ const d=(S.d.list||[]).find(x=>deviceKey(x)===key); return {title:d? d.hostname||d.serial||key : null,sub:"Device health",body:deviceDrawerBody(key)}; } });
 function deviceSetupHTML(){
-  return '<div class="card"><h2>Device health</h2><p class="hint">Connect osctrl to see OS, battery, disk, uptime and installed apps for every enrolled Mac, with a 0-100 health score, and give Iris six live troubleshooting checks. Set <code>OSCTRL_API_URL</code>, <code>OSCTRL_API_USER</code> and <code>OSCTRL_API_PASSWORD</code> and redeploy. This dashboard only ever reads: the account it signs in as cannot write, carve or remediate anything.</p></div>';
+  return '<div class="card"><h2>Device health</h2><p class="hint">Connect osctrl to see OS, battery, disk, uptime and installed apps for every enrolled Mac, with a 0-100 health score, to check what is wrong with one Mac right now, and to let Iris do the same. Set <code>OSCTRL_API_URL</code>, <code>OSCTRL_API_USER</code> and <code>OSCTRL_API_PASSWORD</code> and redeploy. This dashboard only ever reads: the account it signs in as cannot write, carve or remediate anything.</p></div>';
 }
-function renderDevicesView(auto){
-  const el=$("#devicesView"), stEl=$("#dStatus"); if(!el) return;
-  if(auto&&document.activeElement&&document.activeElement.id==="dsearch") return;    // never yank the cursor out of the search box on a periodic refresh
-  if(S.d.configured===null){ stEl.innerHTML=""; el.innerHTML=""; return; }           // the status poll has not answered yet
-  if(S.d.configured===false){ stEl.innerHTML=""; el.innerHTML=deviceSetupHTML(); return; }
-  if(S.d.list===null&&!S.d.loading&&!S.d.error){ loadDevices(); return; }
-  stEl.innerHTML= S.d.loading&&!S.d.list? "" : '<span>'+(S.d.list?fmtN(S.d.list.length):0)+' enrolled device'+(S.d.list&&S.d.list.length===1?"":"s")+', read-only</span>'+(S.d.loadedAt?', updated '+esc(new Date(S.d.loadedAt).toLocaleTimeString()):"")+' <button type="button" class="ghost" id="dRefresh">Refresh</button>';
-  const list=S.d.list||[], q=esc(S.d.q||"");
-  const rows=list.map(d=>{
-    const band=d.healthBand||"monitor";
-    return '<tr '+rowAttrs("device",deviceKey(d))+'><td><span class="uchev" aria-hidden="true"></span>'+esc(d.hostname||"(no hostname)")+'</td><td class="mono">'+esc(d.serial||"—")+'</td><td>'+esc(d.platformVersion||"—")+'</td><td>'+(d.lastSeen?esc(ago(S.ref-Date.parse(d.lastSeen))):"—")+'</td><td><span class="rk '+D_BAND_RK[band]+'">'+(d.healthScore==null?"—":d.healthScore)+', '+D_BAND_TEXT[band]+'</span></td></tr>'; }).join("");
+function renderDevicesView(){
+  const el=$("#devicesView"), stEl=$("#dStatus"), D=S.d; if(!el) return;
+  if(D.configured===null){ stEl.innerHTML=""; el.innerHTML=""; return; }           // the status poll has not answered yet
+  if(D.configured===false){ stEl.innerHTML=""; el.innerHTML=deviceSetupHTML(); return; }
+  if(D.list===null&&!D.loading&&!D.error){ loadDevices(); return; }
+  const list=D.list||[], n=x=>fmtN(x)+' enrolled device'+(x===1?"":"s");
+  stEl.innerHTML= D.list? '<span>'+(list.length<D.total? fmtN(list.length)+" of " : "")+n(D.total)+', read-only'+(D.left? ', checking '+fmtN(D.left)+' more' : ', updated '+esc(new Date(D.loadedAt).toLocaleTimeString()))+'</span> <button type="button" class="ghost" id="dRefresh">Refresh</button>'
+    : D.error? '<button type="button" class="ghost" id="dRefresh">Refresh</button>' : "";
+  // the frame is drawn once, so the search box keeps its cursor while scores come in
+  if(!$("#dlist")) el.innerHTML='<div id="dnote"></div><div class="card"><h2>Devices</h2><p class="hint">Click a device for the full picture: OS, agent, battery, storage, uptime and installed apps.</p>'+
+    '<div class="ulrow"><input type="text" id="dsearch" placeholder="Search a hostname, serial or device name…" autocomplete="off" value="'+esc(D.q)+'"></div><div id="dlist"></div></div>';
+  $("#dnote").innerHTML= D.error? '<div class="gwarn" style="margin-bottom:16px"><b>Device health problem:</b> '+esc(D.error)+'</div>' : "";
+  const rows=list.slice(0,D.cap).map(d=>'<tr '+rowAttrs("device",deviceKey(d))+'><td><span class="uchev" aria-hidden="true"></span>'+esc(d.hostname||"(no hostname)")+'</td><td class="mono">'+esc(d.serial||"—")+'</td><td>'+esc(d.platformVersion||"—")+'</td><td>'+(d.lastSeen?esc(ago(S.ref-Date.parse(d.lastSeen))):"—")+'</td><td>'+
+    (d.health? '<span class="rk '+(D_BAND_RK[d.health.band]||"")+'">'+esc(dHealth(d.health))+'</span>' : '<span class="gsub">Checking…</span>')+'</td></tr>').join("");
   const back=keepRow(el);
-  el.innerHTML = (S.d.error? '<div class="gwarn"><b>Device health problem:</b> '+esc(S.d.error)+'</div>':"")+
-    '<div class="card"><h2>Devices</h2><p class="hint">Click a device for the full picture: OS, agent, battery, storage, uptime and installed apps.</p>'+
-    '<div class="ulrow"><input type="text" id="dsearch" placeholder="Search a hostname, serial or device name…" autocomplete="off" value="'+q+'"></div>'+
-    (S.d.loading&&!list.length? '<div class="empty">Loading devices…</div>' : !list.length? '<div class="empty">No enrolled devices'+(S.d.q?' match “'+q+'”':"")+'.</div>' :
-      '<div class="scroll"><table><tr><th>Hostname</th><th>Serial</th><th>OS version</th><th>Last check-in</th><th>Health</th></tr>'+rows+'</table></div>')+
-    '</div>';
+  $("#dlist").innerHTML= !D.list? (D.loading? '<div class="empty">Loading devices…</div>' : "") : !list.length? '<div class="empty">No enrolled devices'+(D.q?' match “'+esc(D.q)+'”':"")+'.</div>' :
+    '<div class="scroll"><table><tr><th>Hostname</th><th>Serial</th><th>OS version</th><th>Last check-in</th><th>Health</th></tr>'+rows+'</table></div>'+
+    (list.length>D.cap? '<div class="gmorebar">Showing '+fmtN(D.cap)+' of '+fmtN(list.length)+' devices, <button type="button" class="ghost" data-dmore>Show '+fmtN(Math.min(100,list.length-D.cap))+' more</button> <button type="button" class="ghost" data-dall>Show all</button></div>' : "");
   back();
 }
 function deviceDetailHTML(d){
@@ -2885,18 +2894,20 @@ function deviceDetailHTML(d){
   const gb=(v,n)=>v==null?"—":n(v);
   const mem=gb(id.memoryBytes,v=>Math.round(v/1073741824)+" GB");
   const diskFreePct=h.parts.diskFree&&h.parts.diskFree.freePct!=null? h.parts.diskFree.freePct+"%" : "—";
+  const none=(part,words)=>'<span class="gsub">'+((d.notRead||[]).includes(part)? "Couldn't check right now." : words)+'</span>';      // not the same as "not reported"
   const rows=(label,val)=>val==null||val===""?"":'<div class="gscope"><span>'+esc(label)+'</span><span>'+esc(val)+'</span></div>';
   return '<div class="gsec"><b>Identity</b>'+rows("Hostname",id.hostname)+rows("Serial",id.serial)+rows("Model",id.model)+rows("CPU",id.cpuBrand)+rows("Memory",mem)+'</div>'+
     '<div class="gsec"><b>OS &amp; agent</b>'+rows("OS version",os.version)+rows("osquery version",agent.osqueryVersion)+rows("Last check-in",agent.lastSeen?new Date(agent.lastSeen).toLocaleString():null)+rows("Enrolled",agent.enrolled?new Date(agent.enrolled).toLocaleString():null)+'</div>'+
-    '<div class="gsec"><b>Battery</b>'+(batt? rows("Health",batt.health)+rows("Cycle count",batt.cycle_count)+rows("Full charge",batt.capacityPercent!=null?batt.capacityPercent+"% of what it held when new ("+batt.max_capacity+" of "+batt.designed_capacity+" mAh)":null) : '<span class="gsub">No battery (likely a desktop), or not reported yet.</span>')+'</div>'+
-    '<div class="gsec"><b>Storage</b>'+(store? rows("Root volume free",diskFreePct) : '<span class="gsub">Not reported yet.</span>')+'</div>'+
-    '<div class="gsec"><b>Uptime</b>'+(up? rows("Since last reboot",(h.parts.rebootFreshness&&h.parts.rebootFreshness.uptimeDays!=null?h.parts.rebootFreshness.uptimeDays+" days":null)) : '<span class="gsub">Not reported yet.</span>')+'</div>'+
-    '<div class="gsec"><b>Apps ('+fmtN(apps.count||0)+')</b>'+(apps.items&&apps.items.length? '<div class="gppl">'+apps.items.slice(0,40).map(a=>'<span class="chip" title="'+esc(a.version||"")+'">'+esc(a.name)+'</span>').join("")+(apps.count>40?'<span class="gsub">and '+(apps.count-40)+' more</span>':"")+'</div>' : '<span class="gsub">Not reported yet.</span>')+'</div>'+
-    '<div class="gsec"><b>Health score: '+h.score+', '+D_BAND_TEXT[h.band]+'</b>'+Object.entries(h.parts).map(([k,p])=>'<div class="gscope"><span class="rk '+(p.points>=p.weight*0.85?"low":p.points>=p.weight*0.5?"medium":"high")+'">'+p.points+'/'+p.weight+'</span><span>'+esc(k.replace(/([A-Z])/g," $1").toLowerCase())+(p.partial?' <span class="gsub">(no scheduled query configured yet; not held against it)</span>':"")+'</span></div>').join("")+'</div>'+
+    '<div class="gsec"><b>Battery</b>'+(batt? rows("Health",batt.health)+rows("Cycle count",batt.cycle_count)+rows("Full charge",batt.capacityPercent!=null?batt.capacityPercent+"% of what it held when new ("+batt.max_capacity+" of "+batt.designed_capacity+" mAh)":null) : none("battery","No battery (likely a desktop), or not reported yet."))+'</div>'+
+    '<div class="gsec"><b>Storage</b>'+(store? rows("Root volume free",diskFreePct) : none("disk","Not reported yet."))+'</div>'+
+    '<div class="gsec"><b>Uptime</b>'+(up? rows("Since last reboot",(h.parts.rebootFreshness&&h.parts.rebootFreshness.uptimeDays!=null?h.parts.rebootFreshness.uptimeDays+" days":null)) : none("uptime","Not reported yet."))+'</div>'+
+    '<div class="gsec"><b>Apps'+((d.notRead||[]).includes("apps")? "" : " ("+fmtN(apps.count||0)+")")+'</b>'+(apps.items&&apps.items.length? '<div class="gppl">'+apps.items.slice(0,40).map(a=>'<span class="chip" title="'+esc(a.version||"")+'">'+esc(a.name)+'</span>').join("")+(apps.count>40?'<span class="gsub">and '+(apps.count-40)+' more</span>':"")+'</div>' : none("apps","Not reported yet."))+'</div>'+
+    '<div class="gsec"><b>Health'+(h.score==null?"":" score")+': '+esc(dHealth(h))+'</b>'+(h.why? '<p class="gsub">'+esc(h.why)+'</p>' : "")+Object.entries(h.parts).map(([k,p])=>'<div class="gscope"><span class="rk '+(p.failed?"":p.points>=p.weight*0.85?"low":p.points>=p.weight*0.5?"medium":"high")+'">'+(p.failed?"—":p.points)+'/'+p.weight+'</span><span>'+esc(k.replace(/([A-Z])/g," $1").toLowerCase())+(p.failed?' <span class="gsub">(couldn\'t check)</span>':p.partial?' <span class="gsub">(not reported; not held against it)</span>':"")+'</span></div>').join("")+'</div>'+
     '<p class="gsub">Read-only: this dashboard and the account it signs in as cannot change, carve or remediate anything on this device.</p>';
 }
 $("#dStatus").addEventListener("click",ev=>{ if(ev.target.closest("#dRefresh")){ S.d.detail={}; loadDevices(); drawer.reload("device"); } });
-$("#devicesView").addEventListener("input",ev=>{ if(ev.target.id==="dsearch"){ S.d.q=ev.target.value; clearTimeout(S.d.qT); S.d.qT=setTimeout(()=>{ S.d.list=null; S.d.detail={}; renderDevicesView(); drawer.reload("device"); },250); } });
+$("#devicesView").addEventListener("input",ev=>{ if(ev.target.id==="dsearch"){ S.d.q=ev.target.value.trim(); S.d.cap=100; clearTimeout(S.d.qT); S.d.qT=setTimeout(loadDevices,250); } });
+$("#devicesView").addEventListener("click",ev=>{ const all=ev.target.closest("[data-dall]"); if(all||ev.target.closest("[data-dmore]")){ S.d.cap=all?Infinity:S.d.cap+100; renderDevicesView(); } });
 
 /* ---------- who is signed in, and what they may do ---------- */
 S.me=null; S.rulesShared=false;

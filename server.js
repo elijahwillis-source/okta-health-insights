@@ -375,6 +375,7 @@ function makeLimiter(max) {
 }
 const lookupRateOk = makeLimiter(30);
 const osctrlRateOk = makeLimiter(20);   // device lookups can themselves be slow (a live recipe waits up to 2 minutes), so a shared cap is the backstop against piling up calls to osctrl
+const osctrlListRateOk = makeLimiter(90);   // the page asks for the list again while scores come in; osctrl itself is asked at most every ten seconds (osctrl.js)
 const checkRateOk = makeLimiter(6);     // "Check this Mac" sends eight queries to one Mac
 const securityRateOk = makeLimiter(10);   // an org-wide, up-to-90-day security sweep is the most expensive live lookup in the app
 const rateOk = makeLimiter(20);    // the assistant
@@ -479,8 +480,8 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === "GET" && url.pathname === "/api/osctrl/devices") {
       if (!osctrl.configured) return send(req, res, 404, { error: "Device health (osctrl) is not connected (OSCTRL_API_URL, OSCTRL_API_USER and OSCTRL_API_PASSWORD are not set)." });
-      if (!osctrlRateOk(rateKeyOf(req))) return send(req, res, 429, { error: "Too many device lookups — try again in a minute." });
-      try { return send(req, res, 200, { devices: await osctrl.deviceSummaries(url.searchParams.get("q") || "") }); }
+      if (!osctrlListRateOk(rateKeyOf(req))) return send(req, res, 429, { error: "Too many device lookups — try again in a minute." });
+      try { return send(req, res, 200, await osctrl.devices(url.searchParams.get("q") || "")); }
       catch (err) { return send(req, res, 502, { error: "osctrl lookup failed: " + String(err.message || err).slice(0, 200) }); }
     }
     // "Check this Mac" (mac-checkup.js): POST asks the Mac, GET tells how far it is. The answer shows which programs someone has open, so it takes the same

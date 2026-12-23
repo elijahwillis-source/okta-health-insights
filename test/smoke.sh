@@ -9,7 +9,7 @@ trap cleanup EXIT
 
 node test/mock-okta.js >/tmp/smoke-okta.log 2>&1 & PIDS+=($!)
 node test/fake-anthropic.js >/tmp/smoke-anthropic.log 2>&1 & PIDS+=($!)
-MOCK_O_PORT=4041 node test/mock-osctrl.js >/tmp/smoke-osctrl.log 2>&1 & PIDS+=($!)
+MOCK_O_PORT=4041 node test/fake-osctrl.js >/tmp/smoke-osctrl.log 2>&1 & PIDS+=($!)
 OKTA_ORG_URL=http://localhost:4010 OKTA_API_TOKEN=test PORT=8099 POLL_INTERVAL_SECONDS=15 BACKFILL_CHUNK_HOURS=72 \
 ANTHROPIC_API_KEY=x ANTHROPIC_BASE_URL=http://localhost:4020 DASHBOARD_PASSWORD=secret \
 OSCTRL_API_URL=http://localhost:4041 OSCTRL_API_USER=ai-readonly OSCTRL_API_PASSWORD=s3cret \
@@ -78,8 +78,8 @@ R6=$(curl -s $A -XPOST localhost:8099/api/chat -H 'content-type: application/jso
   -d '{"messages":[{"role":"user","content":"security-sweep please"}],"summary":{},"windowMs":604800000}')
 check "assistant can run the org-wide security sweep" "passwordSprayIndicators" "$R6"
 check "osctrl is reported in /api/status"  true "$(curl -s $A localhost:8099/api/status | jq_ 'j.osctrl&&j.osctrl.configured===true')"
-check "device list"                        "jdoe-mbp.corp.local" "$(curl -s $A localhost:8099/api/osctrl/devices)"
-check "device detail: identity and a health score" true "$(curl -s $A localhost:8099/api/osctrl/devices/jdoe-mbp | jq_ 'j.identity.hostname==="jdoe-mbp.corp.local"&&typeof j.health.score==="number"')"
+check "device list"                        "120,120" "$(curl -s $A localhost:8099/api/osctrl/devices | jq_ 'j.devices.length+","+j.total')"
+check "device detail: identity and a health score" true "$(curl -s $A localhost:8099/api/osctrl/devices/ser077 | jq_ 'j.identity.hostname==="mac-077"&&typeof j.health.score==="number"')"
 check "unknown device -> 404"              404 "$(code $A localhost:8099/api/osctrl/devices/does-not-exist)"
 R4=$(curl -s $A -XPOST localhost:8099/api/chat -H 'content-type: application/json' \
   -d '{"messages":[{"role":"user","content":"lookup-device please"}],"summary":{},"windowMs":604800000}')

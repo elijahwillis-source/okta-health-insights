@@ -166,7 +166,8 @@ const tool = (name, w) => createTools(world(w)).find(t => t.name === name);
     const c = await tool("run_device_check").run({ device: "mac", check: "wipe" }), d = await tool("run_device_check").run({ device: "mac", check: "slow" }), e = await tool("lookup_device_health", { osctrl: { configured: true, RECIPES, deviceDetail: async () => { throw new Error("down"); } } }).run({ device: "mac" });
     ok("device tools: say when device health is not connected", /not connected/.test(a.error) && /not connected/.test(b.error));
     ok("device tools: only the listed read-only checks can run", /Unknown check: wipe/.test(c.error) && d.check === "slow");
-    ok("device tools: an osctrl failure is an answer, not a crash", /osctrl lookup failed: down/.test(e.error)); }
+    ok("device tools: an osctrl failure is an answer, not a crash", /osctrl lookup failed: down/.test(e.error));
+    ok("device tools: she knows that a Mac without a score is not a healthy one", /score is null/.test(tool("lookup_device_health").description) && /never that it is healthy/.test(tool("lookup_device_health").description)); }
   { const seen = [], w = world({ onDeviceCheck: x => seen.push(x) }), s = script(use(["run_device_check", { device: "mac-1", check: "slow" }]), say("Slack.")), ann = { email: "ann@example.com" };
     await make(s, createTools(w)).chat(ask("why is mac-1 slow?"), { actor: ann });
     ok("a live check through Iris is reported, with who asked, for the audit log", seen.length === 1 && seen[0].actor === ann && seen[0].device === "mac-1" && seen[0].check === RECIPES.slow.label, seen);
