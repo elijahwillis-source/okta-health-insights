@@ -176,7 +176,7 @@ The **Policy** page holds the decisions your organisation has made. They are sha
 Okta limits how fast an API token may call each endpoint. By default a token gets **50% of an endpoint's limit** (for the System Log, usually 60 requests a minute). Go over it and Okta rejects the request and writes "This API token has made too many requests" to the System Log, naming the token.
 
 **What Sightline does so it does not cause that:**
-- It keeps to `OKTA_MAX_RPM` requests a minute (default 30), and the history load gets only part of that budget, so the live page and your lookups always have room.
+- It keeps to `OKTA_MAX_RPM` requests a minute (default 30), in this order: watching for new events comes first and always has room, then what somebody looks up, then the history load. Clicking around can never make an alert late; a lookup may have to wait a moment instead, and the page says so.
 - It reads Okta's `x-rate-limit-*` headers on every reply and waits for the window to reset when the allowance is nearly used.
 - If Okta ever does answer "too many requests", it halves its real pace, says so in the server log, and speeds up again slowly.
 - Data & settings shows the requests per minute, what Okta reports as left, and a warning if anything was rejected recently. The "Loading history…" banner mentions the pace; a full week of history for a busy org is over a thousand requests, so it takes a while, and that is expected.
@@ -188,11 +188,11 @@ Okta limits how fast an API token may call each endpoint. By default a token get
 
 ## How the user search works
 
-Searching a person calls `GET /api/user-events`, which runs Okta's System Log keyword search (`q`) for the typed text, plus the part before the `@` so the Okta email and the AD login both match. Results are cached for 60 seconds and limited to 30 searches a minute. If Okta cannot be reached (or the page has no backend, for example with an uploaded file), the search falls back to the events already loaded and says so. Okta's keyword search matches whole words, so a fragment like `pank` may only be found in loaded events; a full email, username or first or last name works best.
+Searching a person calls `GET /api/user-events`, which runs Okta's System Log keyword search (`q`) for the typed text, plus the part before the `@` so the Okta email and the AD login both match. What Sightline already has loaded shows at once; Okta's answer is added when it comes, and new errors join by themselves. The line under the name says which days the numbers are for and when Okta was asked. Answers are kept for 60 seconds ("Refresh from Okta" always asks again) and there is a limit of 30 searches a minute. If Okta cannot be reached, the page says so, shows what it has and offers "Try again"; without a backend (an uploaded file) it searches the events already loaded. Okta's keyword search matches whole words, so a fragment like `pank` may only be found in loaded events; a full email, username or first or last name works best.
 
 ## How the app lookup works
 
-Searching an app resolves its Okta app id from the app list (or from the events), then `GET /api/app-events` asks Okta for that app's failures and denies: `target.id eq "<id>"` (sign-ins and provisioning) and `actor.id eq "<id>"` (OAuth clients), each combined with `outcome.result` FAILURE or DENY, newest first. If Okta rejects the combined filter the server fetches the app's events and keeps the errors itself, and the card says so. Results are cached for 60 seconds and share the 30-searches-a-minute limit with the user search. Without the backend (an uploaded file, sample data) the card lists the errors in the events already loaded.
+Searching an app resolves its Okta app id from the app list (or from the events), then `GET /api/app-events` asks Okta one question for that app's failures and denies: `target.id` (sign-ins and provisioning) or `actor.id` (OAuth clients) is the app, and `outcome.result` is FAILURE or DENY, newest first. If Okta rejects that filter the server fetches the app's events and keeps the errors itself, and the card says so. Results are cached for 60 seconds and share the 30-searches-a-minute limit with the user search. Without the backend (an uploaded file, sample data) the card lists the errors in the events already loaded.
 
 ## How alerts work
 
