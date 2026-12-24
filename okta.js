@@ -64,16 +64,24 @@ function createOkta(cfg, opts = {}) {
   }
 
   /* ------------------------------------------------------------ staying inside Okta's rate limit */
-  // Every Okta call goes through gate(). "bg" is the history backfill (it gets only part of the budget so the live page and
-  // lookups are never starved); "fg" is everything else. Okta's own headers and any 429 adjust the pace as we go.
-  const rl = { budget: cfg.rpm, sent: [], limit: null, remaining: null, resetAt: null, holdUntil: 0, hits429: 0, last429: null, recoverAt: 0, waitedMs: 0 };
+  // Every Okta call goes through gate(), and what it is for decides who goes first:
+  //   "fg"   watching for new events: may use the whole budget, so nothing else can make an alert late
+  //   "ask"  a question: a person, an app, the security sweep, the app list. Always leaves room for the watching
+  //   "bg"   the history load: leaves room for both, and does not go while a question waits
+  // Okta's own headers and any 429 adjust the pace as we go.
+  const keepFree = { fg: () => 0, ask: b => Math.max(2, Math.floor(b / 7)), bg: b => Math.max(3, Math.floor(b / 4)) };
+  const rl = { budget: cfg.rpm, sent: [], limit: null, remaining: null, resetAt: null, holdUntil: 0, hits429: 0, last429: null, recoverAt: 0, waitedMs: 0, asking: 0 };
   async function gate(kind) {
+    if (kind !== "ask") return turn(kind);
+    rl.asking++; try { return await turn(kind); } finally { rl.asking--; }
+  }
+  async function turn(kind) {
     for (;;) {
       const now = Date.now();
       while (rl.sent.length && now - rl.sent[0] > 60000) rl.sent.shift();
       if (rl.budget < cfg.rpm && now > rl.recoverAt) { rl.budget = Math.min(cfg.rpm, rl.budget + 1); rl.recoverAt = now + 60000; }     // slowly speed up again after a back-off
-      const reserve = Math.max(2, Math.floor(rl.budget / 4)), cap = kind === "bg" ? Math.max(1, rl.budget - reserve) : rl.budget;
-      let wait = rl.holdUntil > now ? rl.holdUntil - now : 0;
+      const cap = Math.max(1, rl.budget - keepFree[kind](rl.budget));
+      let wait = rl.holdUntil > now ? rl.holdUntil - now : kind === "bg" && rl.asking ? 1000 : 0;
       if (rl.sent.length >= cap) wait = Math.max(wait, rl.sent[rl.sent.length - cap] + 60000 - now + 20);
       if (wait <= 0) { rl.sent.push(now); return; }
       const w = Math.min(wait, 5000); rl.waitedMs += w; await sleep(w);
@@ -142,7 +150,7 @@ function createOkta(cfg, opts = {}) {
     let pages = 0;
     while (url) {
       if (pages >= cfg.lookupMaxPages || into.events.length >= cfg.lookupMaxEvents) { into.truncated = true; break; }
-      const { json, next } = await oktaGet(url); pages++;
+      const { json, next } = await oktaGet(url, 0, "ask"); pages++;
       if (!json.length) break;
       for (const raw of json) {
         const e = slim(raw);
@@ -170,19 +178,17 @@ function createOkta(cfg, opts = {}) {
   }
 
   // The failures and denies that involve an app: as the target of a sign-in or provisioning event, or as the actor
-  // (OAuth clients). If Okta rejects the combined filter, fetch everything for the app and keep the errors here
-  // (serverFiltered: false).
+  // (OAuth clients). One question, also for an app that is in Okta several times. If Okta rejects that filter, fetch
+  // everything for the app, one id at a time, and keep the errors here (serverFiltered: false).
   async function searchAppFailures(ids, days) {
     const since = daysAgo(days), url = filter => logsUrl([["since", since], ["filter", filter], ["limit", "1000"], ["sortOrder", "DESCENDING"]]);
     let into = { events: [], seen: new Set(), truncated: false }, serverFiltered = true;
-    const combos = [];
-    for (const id of ids) for (const field of ["target.id", "actor.id"]) combos.push([field, id]);
-    try {
-      for (const [field, id] of combos) for (const res of ["FAILURE", "DENY"]) await collect(url(`${field} eq "${id}" and outcome.result eq "${res}"`), into, isFail);
-    } catch (err) {
+    const about = ids.flatMap(id => [`target.id eq "${id}"`, `actor.id eq "${id}"`]);
+    try { await collect(url(`(${about.join(" or ")}) and (outcome.result eq "FAILURE" or outcome.result eq "DENY")`), into, isFail); }
+    catch (err) {
       if (!/Okta 400/.test(String(err.message))) throw err;
       serverFiltered = false; into = { events: [], seen: new Set(), truncated: false };
-      for (const [field, id] of combos) await collect(url(`${field} eq "${id}"`), into, isFail);
+      for (const one of about) await collect(url(one), into, isFail);
     }
     capNewest(into);
     return { ids, days, since, serverFiltered, truncated: into.truncated, count: into.events.length, events: into.events };
@@ -200,7 +206,7 @@ function createOkta(cfg, opts = {}) {
   async function listApps() {
     let url = `${cfg.orgUrl}/api/v1/apps?limit=200`, pages = 0; const out = [];
     while (url && pages++ < 50) {
-      const { json, next } = await oktaGet(url);
+      const { json, next } = await oktaGet(url, 0, "ask");
       for (const a of json) {
         const label = (a.label || "").trim();
         if (label) out.push({ id: a.id, label, status: a.status });

@@ -94,9 +94,10 @@ http.createServer((req, res) => {
     const after = +u.searchParams.get("after") || 0, limit = Math.min(1000, +u.searchParams.get("limit") || 100);
     let pool = events.filter(e => e.published >= since && (!until || e.published < until));
     if (q.length) pool = pool.filter(e => { const blob = JSON.stringify([e.actor, e.target, e.displayMessage, e.outcome]).toLowerCase(); return q.every(k => blob.includes(k)); });
-    const f = /^(target|actor)\.id eq "([^"]+)"(?: and outcome\.result eq "([A-Z]+)")?$/.exec(u.searchParams.get("filter") || "");
-    if (f && f[3] && process.env.MOCK_NO_RESULT_FILTER) { res.writeHead(400, { "content-type": "application/json" }); return res.end(JSON.stringify({ errorCode: "E0000031", errorSummary: "Invalid filter" })); }
-    if (f) pool = pool.filter(e => (f[1] === "target" ? e.target.some(t => t.id === f[2]) : (e.actor && e.actor.id === f[2])) && (!f[3] || (e.outcome && e.outcome.result === f[3])));
+    const fl = u.searchParams.get("filter") || "", ID = '(?:target|actor)\\.id eq "[^"]+"', RES = 'outcome\\.result eq "[A-Z]+"';
+    const f = new RegExp(`^(?:${ID}|\\(${ID}(?: or ${ID})*\\) and \\(${RES}(?: or ${RES})*\\))$`).test(fl), about = [...fl.matchAll(/(target|actor)\.id eq "([^"]+)"/g)], results = [...fl.matchAll(/outcome\.result eq "([A-Z]+)"/g)].map(m => m[1]);
+    if (f && results.length && process.env.MOCK_NO_RESULT_FILTER) { res.writeHead(400, { "content-type": "application/json" }); return res.end(JSON.stringify({ errorCode: "E0000031", errorSummary: "Invalid filter" })); }
+    if (f) pool = pool.filter(e => about.some(([, who, id]) => who === "target" ? e.target.some(t => t.id === id) : e.actor && e.actor.id === id) && (!results.length || (e.outcome && results.includes(e.outcome.result))));
     if (desc) pool = pool.slice().reverse();
     const page = pool.slice(after, after + limit);
     const next = `http://localhost:${PORT}/api/v1/logs?since=${encodeURIComponent(since)}${until ? "&until=" + encodeURIComponent(until) : ""}${q.length ? "&q=" + encodeURIComponent(q.join(" ")) : ""}${desc ? "&sortOrder=DESCENDING" : ""}&limit=${limit}&after=${after + page.length}`;

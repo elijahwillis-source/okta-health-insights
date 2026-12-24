@@ -79,7 +79,7 @@ const noSleep = async () => {};
     ok("... and so does the history backfill", await pending(gate("bg")) === "waiting");
     rl.sent = Array.from({ length: 24 }, (_, i) => now - 10000 + i); const fg = await pending(gate("fg"));
     rl.sent = Array.from({ length: 24 }, (_, i) => now - 10000 + i); const bg = await pending(gate("bg"));
-    ok("the live poll can still go when the backfill has to wait (a reserve of a quarter)", fg === "done" && bg === "waiting");
+    ok("the live poll can still go when the backfill has to wait (room is kept for it)", fg === "done" && bg === "waiting");
     rl.sent = []; ok("with room to spare, nothing waits", await pending(gate("bg")) === "done"); }
   { const o = createOkta(base, { fetch: fakeOkta(() => ({ status: 200, body: [], headers: { "x-rate-limit-limit": "60", "x-rate-limit-remaining": "2", "x-rate-limit-reset": String(Math.floor(Date.now() / 1000) + 4) } })).fetch });
     await o._pacing.get(ORG + "/api/v1/logs");
@@ -88,6 +88,26 @@ const noSleep = async () => {};
     const r429 = { headers: new Map([["x-rate-limit-reset", String(Math.floor(Date.now() / 1000) + 2)]]) };
     note429(r429); note429(r429); const two = rl.budget; for (let i = 0; i < 6; i++) note429(r429);
     ok("repeated 429s keep halving, but never below 6 a minute", two === 7 && rl.budget === 6); }
+
+  console.log("\n--- who goes first: live watching, then a question somebody clicked for, then history ---");
+  // a clock the test moves by hand: five minutes of a busy dashboard take no time
+  const world = async (minutes, start) => {
+    const real = Date.now; let t = 1.8e12, q = []; const t0 = t, tick = () => new Promise(r => setImmediate(r)), sleep = ms => new Promise(r => q.push({ at: t + ms, r }));
+    Date.now = () => t; const o = createOkta(base, { fetch: fakeOkta(() => ({ status: 200, body: [] })).fetch, sleep }), waits = { fg: [], ask: [], bg: [] };
+    const go = async kind => { const s = t; await o._pacing.gate(kind); waits[kind].push((t - s) / 1000); }; let most = 0;
+    try { start({ go, sleep }); for (;;) { await tick(); await tick(); most = Math.max(most, o._pacing.rl.sent.filter(x => t - x < 60000).length); q.sort((a, b) => a.at - b.at); if (!q.length || q[0].at > t0 + minutes * 60000) break; const n = q.shift(); t = Math.max(t, n.at); n.r(); } } finally { Date.now = real; }
+    return { waits, most, max: k => Math.max(0, ...waits[k]) };
+  };
+  const live = async ({ go, sleep }) => { for (;;) { go("fg"); await sleep(15000); } }, history = async ({ go }) => { for (;;) await go("bg"); };
+  { const r = await world(5, w => { live(w); (async () => { for (const at of [1000, 60000, 90000]) { await w.sleep(at); for (let i = 0; i < 40; i++) w.go("ask"); } })(); });
+    ok("120 questions from clicks: the live watching never waits, not once in five minutes", r.waits.fg.length >= 20 && r.max("fg") === 0, JSON.stringify(r.waits.fg)); ok("... the clicks do get their answers", r.waits.ask.length >= 100, r.waits.ask.length); ok("... and Okta never gets more than 30 a minute", r.most <= 30, r.most); }
+  { const r = await world(5, w => { live(w); history(w); (async () => { await w.sleep(125000); for (let i = 0; i < 3; i++) w.go("ask"); })(); });
+    ok("while the history loads: live watching does not wait, and neither do three clicks", r.max("fg") === 0 && r.waits.ask.length === 3 && r.max("ask") === 0, JSON.stringify([r.max("fg"), r.waits.ask])); ok("... and the history keeps loading at about the old speed", r.waits.bg.length >= 85, r.waits.bg.length); }
+  { const r = await world(3, w => { live(w); history(w); (async () => { await w.sleep(61000); for (let i = 0; i < 12; i++) w.go("ask"); })(); }), alone = await world(3, w => { live(w); history(w); });
+    ok("more clicks than there is room for: they go before the history, which waits", r.waits.ask.length === 12 && r.max("ask") <= 60 && r.waits.bg.length < alone.waits.bg.length, JSON.stringify([r.waits.ask, r.waits.bg.length, alone.waits.bg.length])); }
+  { const f = fakeOkta(() => ({ status: 200, body: [] })), o = createOkta(base, { fetch: f.fetch }), full = () => { const now = Date.now(); o._pacing.rl.sent = Array.from({ length: 26 }, (_, i) => now - 10000 + i); };
+    const held = []; for (const [n, p] of [["person", () => o.searchUser(["ann"], 7)], ["app", () => o.searchAppFailures(["0oaAPP00001"], 7)], ["sweep", () => o.searchFailures(7)]]) { full(); held.push(n + " " + await pending(p())); }
+    full(); const it = o.readRange({ since: "x" })[Symbol.asyncIterator](); held.push("live " + await pending(it.next())); ok("a person, an app and the security sweep are questions; the live poll is not", held.join() === "person waiting,app waiting,sweep waiting,live done", held.join()); o._pacing.rl.sent = []; }
 
   console.log("\n--- reading the System Log: the live poll and history ---");
   const raw = (id, mins, result = "SUCCESS", o = {}) => Object.assign({ uuid: id, published: new Date(Date.parse("2026-12-20T12:00:00Z") + mins * 60000).toISOString(), eventType: "user.session.start",
@@ -130,11 +150,11 @@ const noSleep = async () => {};
     const f = fakeOkta(url => { filters.push(qp(url).get("filter"));
       return { status: 200, body: [raw("f-" + filters.length, filters.length, "FAILURE"), raw("s-" + filters.length, 0, "SUCCESS")] }; });
     const r = await createOkta(base, { fetch: f.fetch }).searchAppFailures(["0oaAPP00001"], 30);
-    ok("searchAppFailures asks for FAILURE and DENY with the app as target and as actor (4 filters)", JSON.stringify(filters) === JSON.stringify([
-      'target.id eq "0oaAPP00001" and outcome.result eq "FAILURE"', 'target.id eq "0oaAPP00001" and outcome.result eq "DENY"',
-      'actor.id eq "0oaAPP00001" and outcome.result eq "FAILURE"', 'actor.id eq "0oaAPP00001" and outcome.result eq "DENY"']));
-    ok("... keeps only failures, newest first, and says Okta did the filtering", r.events.every(e => e.outcome.result === "FAILURE") && r.count === 4 && r.events[0].id === "f-4" &&
-      r.serverFiltered === true && JSON.stringify(r.ids) === '["0oaAPP00001"]' && r.days === 30); }
+    ok("searchAppFailures asks one question: FAILURE or DENY, with the app as target or as actor", JSON.stringify(filters) === JSON.stringify([
+      '(target.id eq "0oaAPP00001" or actor.id eq "0oaAPP00001") and (outcome.result eq "FAILURE" or outcome.result eq "DENY")']), filters.join(" | "));
+    ok("... keeps only failures, newest first, and says Okta did the filtering", r.events.every(e => e.outcome.result === "FAILURE") && r.count === 1 && r.events[0].id === "f-1" &&
+      r.serverFiltered === true && JSON.stringify(r.ids) === '["0oaAPP00001"]' && r.days === 30);
+    filters.length = 0; await createOkta(base, { fetch: f.fetch }).searchAppFailures(["0oaAPP00001", "0oaAPP00002", "0oaAPP00003"], 30); ok("... still one for an app that is in Okta three times (it was twelve)", filters.length === 1 && (filters[0].match(/0oaAPP0000[123]/g) || []).length === 6, filters.join(" | ")); }
   { const filters = [];
     const f = fakeOkta(url => { const fl = qp(url).get("filter"); filters.push(fl);
       if (/outcome/.test(fl)) return { status: 400, body: { errorSummary: "Invalid search criteria" } };
@@ -159,7 +179,7 @@ const noSleep = async () => {};
     ok("listApps follows every page, trims labels and skips apps with no label", JSON.stringify(apps) === JSON.stringify([{ id: "0oa1", label: "Box", status: "ACTIVE" }, { id: "0oa3", label: "Workday", status: "INACTIVE" }]) &&
       qp(f.calls[0].url).get("limit") === "200"); }
   { const f = fakeOkta(() => ({ status: 200, body: [{ id: "0oa", label: "A" }], headers: { link: `<${ORG}/api/v1/apps?after=z>; rel="next"` } }));
-    await createOkta(base, { fetch: f.fetch }).listApps();
+    await createOkta({ ...base, rpm: 600 }, { fetch: f.fetch }).listApps();
     ok("... but never more than 50 pages", f.calls.length === 50); }
 
   console.log("\n--- one way to Okta ---");
