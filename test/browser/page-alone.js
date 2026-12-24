@@ -16,7 +16,7 @@ const grant = (minutesAgo, who, app, scopes, more) => Object.assign({ id: "g" + 
 const device = (hostname, serial, more) => Object.assign({ hostname, serial, uuid: "uuid-" + serial, platform: "darwin", platformVersion: "15.1", lastSeen: new Date(NOW - 6e5).toISOString(), health: { score: 92, band: "healthy" } }, more);
 
 async function open({ world = {}, view = "overview", width = 1440, height = 900, reducedMotion = "reduce" } = {}) {
-  const w = Object.assign({ events: [], google: [], devices: [], spray: [], compromised: [], approvals: [], suppressions: [], alerts: [], slack: null, assistant: true, deviceWait: () => null, check: () => ({ status: 200, json: { state: "none" } }), me: {}, explain: () => "What it means." }, world), calls = [];
+  const w = Object.assign({ events: [], google: [], devices: [], spray: [], compromised: [], approvals: [], suppressions: [], alerts: [], slack: null, assistant: true, deviceWait: () => null, check: () => ({ status: 200, json: { state: "none" } }), me: {}, explain: () => "What it means.", apps: [], user: () => ({ events: [] }), app: () => ({ events: [] }) }, world), calls = [];
   const browser = await chromium.launch(), ctx = await browser.newContext({ viewport: { width, height }, colorScheme: "light", reducedMotion }), page = await ctx.newPage(), errors = [];
   await ctx.addInitScript(() => { try { localStorage.setItem("okta.pname", JSON.stringify("Dana Admin")); } catch (e) { /* ignore */ } });
   // how many answers the page is waiting for or still reading (see quiet, below)
@@ -29,7 +29,9 @@ async function open({ world = {}, view = "overview", width = 1440, height = 900,
     "/api/status": () => ({ live: true, org: "example", assistant: w.assistant, serverTime: NOW, eventCount: w.events.length, appCount: 0, lastPollOk: new Date(NOW).toISOString(), lastError: null, catchingUp: false, lookbackDays: 7, catchUp: { headCaughtUp: true, historyDone: true, pct: 100 }, lookup: true, appLookup: true,
       google: { configured: w.google.length > 0, admin: "admin@example.com", events: w.google.length, lookbackDays: 30, newest: NOW, seq: w.google.length, epoch: 1 }, osctrl: { configured: w.devices.length > 0 }, slack: { configured: !!w.slack } }),
     "/api/events": () => ({ serverTime: NOW, total: w.events.length, events: w.events }),
-    "/api/apps": () => ({ apps: [], items: [] }), "/api/alerts/feed": () => ({ serverTime: NOW, alerts: w.alerts }), "/api/slack": () => w.slack || { configured: false },
+    "/api/apps": () => ({ apps: w.apps.map(a => a.label), items: w.apps }),
+    // one person, one app: w.user(what was asked, days) and w.app(ids, days) give { events } or { fail: "why" }, or a promise of it (Okta takes its time)
+    "/api/user-events": u => w.user(u.searchParams.getAll("q"), +u.searchParams.get("days")), "/api/app-events": u => w.app(u.searchParams.getAll("id"), +u.searchParams.get("days")), "/api/alerts/feed": () => ({ serverTime: NOW, alerts: w.alerts }), "/api/slack": () => w.slack || { configured: false },
     "/api/policy": () => ({ suppressions: w.suppressions, approvals: w.approvals, alertRules: null, geoRules: [], meta: { version: 1, persistent: true, canEdit: true, actor: { name: "unknown" }, roleBased: false } }),
     "/api/google/events": () => ({ events: w.google, total: w.google.length, seq: w.google.length, epoch: 1, serverTime: NOW }),
     "/api/security/suspicious-activity": () => ({ searchedDays: 7, failuresAndDeniesScanned: 120, passwordSprayIndicators: w.spray, possibleCompromisedAccounts: w.compromised }),
@@ -49,7 +51,7 @@ async function open({ world = {}, view = "overview", width = 1440, height = 900,
       if (dv) { const q = decodeURIComponent(dv[1]), a = oneDevice(q); await hold(w.deviceWait(q)); return route.fulfill(a).catch(() => {}); }
       if (p === "/api/explain-error") return route.fulfill({ json: { text: await hold(w.explain(body)), cached: false } }).catch(() => {});
       if (p === "/api/chat") return route.fulfill({ json: { text: "Iris answers." } });
-      const j = answers[p] ? await hold(answers[p](u)) : null; return route.fulfill(j ? { json: j } : { status: answers[p] ? 502 : 404, json: { error: answers[p] ? "osctrl lookup failed: osctrl did not answer within 20 seconds." : "not found" } });
+      const j = answers[p] ? await hold(answers[p](u)) : null; if (j && j.fail) return route.fulfill({ status: 502, json: { error: j.fail } }).catch(() => {}); return route.fulfill(j ? { json: j } : { status: answers[p] ? 502 : 404, json: { error: answers[p] ? "osctrl lookup failed: osctrl did not answer within 20 seconds." : "not found" } });
     }
     const f = path.join(PUB, p === "/" ? "index.html" : decodeURIComponent(p));
     if (!f.startsWith(PUB + path.sep) || !fs.existsSync(f)) return route.fulfill({ status: 404, body: "" });

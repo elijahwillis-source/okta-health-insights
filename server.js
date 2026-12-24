@@ -246,32 +246,10 @@ async function refreshApps() {
   catch (err) { log("apps refresh error:", String(err.message || err)); }
 }
 
-/* ----------------------------------------------------------- per-user search */
-// okta.searchUser asks Okta directly for everything that mentions a person, newest first. Independent of the loaded
-// event buffer and of OKTA_LOG_FILTER, so it works right after a deploy and reaches back up to 90 days. Cached here for a minute.
-const lookupCache = new Map();   // short cache so repeated clicks do not hammer Okta's rate limit
-async function userSearchCached(qs, days) {
-  const key = days + "|" + qs.join("|").toLowerCase(), hit = lookupCache.get(key);
-  if (hit && Date.now() - hit.at < 60000) return hit.data;
-  let data;
-  try { data = await okta.searchUser(qs, days); }
-  catch (err) { const e = new Error("Okta lookup failed: " + String(err.message || err).slice(0, 200)); e.status = 502; throw e; }
-  lookupCache.set(key, { at: Date.now(), data });
-  if (lookupCache.size > 50) lookupCache.delete(lookupCache.keys().next().value);
-  return data;
-}
-
-/* ------------------------------------------------------------- per-app errors */
-async function appSearchCached(ids, days) {
-  const key = "app|" + days + "|" + ids.join("|"), hit = lookupCache.get(key);
-  if (hit && Date.now() - hit.at < 60000) return hit.data;
-  let data;
-  try { data = await okta.searchAppFailures(ids, days); }
-  catch (err) { const e = new Error("Okta lookup failed: " + String(err.message || err).slice(0, 200)); e.status = 502; throw e; }
-  lookupCache.set(key, { at: Date.now(), data });
-  if (lookupCache.size > 50) lookupCache.delete(lookupCache.keys().next().value);
-  return data;
-}
+/* ------------------------------------------------------- one person, one app */
+// Asks Okta directly, so it works right after a deploy and reaches back up to 90 days, whatever is loaded here. The pages, Iris and
+// the security sweep all ask through this one object, which never asks Okta the same thing twice (lookups.js).
+const lookups = require("./lookups.js").createLookups(okta);
 
 /* ------------------------------------------------- org-wide suspicious activity (a security sweep, not one person) */
 // security.successAfterFailures catches "failed, then succeeded from somewhere new" for ONE named person. This is
@@ -293,7 +271,7 @@ async function suspiciousActivitySearch(days) {
     orgSearchCache.set(key, { at: Date.now(), data: r }); if (orgSearchCache.size > 10) orgSearchCache.delete(orgSearchCache.keys().next().value);
   }
   // only the most-failed accounts get the deeper per-person lookup (security.DEFAULTS.maxUsersToCheck); each one goes through the Okta gate
-  const { passwordSprayIndicators, possibleCompromisedAccounts } = await security.sweep(r.events, { days, lookupUser: (user, d) => userSearchCached([user], d) });
+  const { passwordSprayIndicators, possibleCompromisedAccounts } = await security.sweep(r.events, { days, lookupUser: (user, d) => lookups.user([user], d) });
   return {
     searchedDays: days, failuresAndDeniesScanned: r.events.length, truncatedByLimit: r.truncated,
     passwordSprayIndicators, possibleCompromisedAccounts,
@@ -317,7 +295,7 @@ function noteApp(e) {
 /* -------------------------------------------------------------------- iris */
 // Her instructions, her tools and the loop that talks to Claude live in iris.js (tested in test/iris-unit.js). This is all she can reach.
 const { createIris, createTools, createClaude } = require("./iris.js");
-const irisTools = createTools({ events: () => state.events, apps: () => state.apps, appsSeen: () => state.appSeen.values(), searchUser: userSearchCached, searchApp: appSearchCached, sweep: suspiciousActivitySearch,
+const irisTools = createTools({ events: () => state.events, apps: () => state.apps, appsSeen: () => state.appSeen.values(), searchUser: lookups.user, searchApp: lookups.app, sweep: suspiciousActivitySearch,
   googleEvents: () => google.events({}), approvals: () => policy.approvals(), supOf, osctrl, onDeviceCheck: recordDeviceCheck });
 // Every live check of a Mac is written down, by whoever asked and whichever way: the answer shows which programs someone has open
 function recordDeviceCheck({ actor, device, check, by }) { audit.write({ cat: "device", action: "device.check", actor, ip: actor && actor.ip, ua: actor && actor.ua, target: device, detail: "Looked at: " + check + (by ? ", through " + by : "") }); }
@@ -456,6 +434,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "GET" && url.pathname === "/alerts-core.js") return send(req, res, 200, fs.readFileSync(path.join(__dirname, "public", "alerts-core.js")), "application/javascript; charset=utf-8");   // the alert logic the page shares with the server
     if (req.method === "GET" && url.pathname === "/view-core.js") return send(req, res, 200, fs.readFileSync(path.join(__dirname, "public", "view-core.js")), "application/javascript; charset=utf-8");   // which errors are in view: the rules every page counts by
     if (req.method === "GET" && url.pathname === "/drawer-core.js") return send(req, res, 200, fs.readFileSync(path.join(__dirname, "public", "drawer-core.js")), "application/javascript; charset=utf-8");   // the slide-out panel: one item at a time
+    if (req.method === "GET" && url.pathname === "/lookup-core.js") return send(req, res, 200, fs.readFileSync(path.join(__dirname, "public", "lookup-core.js")), "application/javascript; charset=utf-8");   // looking up one person or one app
     if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) {
       // a fresh nonce per request lets the one inline script run while 'unsafe-inline' is dropped from the CSP, so an injected <script> tag is blocked
       const nonce = crypto.randomBytes(16).toString("base64");
@@ -530,7 +509,7 @@ const server = http.createServer(async (req, res) => {
       const qs = [...new Set(url.searchParams.getAll("q").map(cleanQ).filter(q => q.length >= 2))].slice(0, 3);
       if (!qs.length) return send(req, res, 400, { error: "Provide ?q=<email, username or name> (at least 2 characters)." });
       const days = Math.min(90, Math.max(1, Math.floor(+url.searchParams.get("days")) || 7));
-      return send(req, res, 200, await userSearchCached(qs, days));
+      return send(req, res, 200, await lookups.user(qs, days, { fresh: url.searchParams.has("fresh") }));
     }
 
     if (req.method === "GET" && url.pathname === "/api/app-events") {
@@ -538,7 +517,7 @@ const server = http.createServer(async (req, res) => {
       const ids = [...new Set(url.searchParams.getAll("id").filter(validAppId))].slice(0, 3);
       if (!ids.length) return send(req, res, 400, { error: "Provide ?id=<app id> (one to three)." });
       const days = Math.min(90, Math.max(1, Math.floor(+url.searchParams.get("days")) || 7));
-      return send(req, res, 200, await appSearchCached(ids, days));
+      return send(req, res, 200, await lookups.app(ids, days, { fresh: url.searchParams.has("fresh") }));
     }
 
     // a security sweep across the whole org, not one person: password-spray IPs, and accounts whose failures were

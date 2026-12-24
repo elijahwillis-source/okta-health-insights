@@ -320,6 +320,7 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--surface2)}
 .chip{display:inline-flex;gap:8px;align-items:center;background:var(--accent-soft);color:var(--accent);border-radius:6px;padding:4px 8px 4px 8px;font-size:12px}
 .chip button{border:none;background:transparent;color:inherit;padding:0 4px;font-size:14px;line-height:1}
 .empty{color:var(--muted);font-size:13px;padding:8px 0}
+.lknote{display:flex;gap:8px 12px;align-items:center;flex-wrap:wrap;margin:8px 0;padding:8px 12px;border:1px solid var(--border);border-radius:8px;background:var(--surface2);color:var(--muted);font-size:13px}.lknote.warn{border-color:var(--warn);color:var(--text)}
 .mono{font-family:var(--font-mono);font-size:12px}
 kbd{font:11px/16px var(--font-mono);color:var(--muted);border:1px solid var(--border);border-bottom-width:2px;border-radius:4px;padding:0 4px;background:var(--surface)}
 /* assistant */
@@ -691,6 +692,7 @@ button.primary:disabled{background:var(--surface2);border-color:var(--border);co
 <script src="alerts-core.js"></script>
 <script src="view-core.js"></script>
 <script src="drawer-core.js"></script>
+<script src="lookup-core.js"></script>
 <script src="hairline.js"></script>
 <script>
 (function(){
@@ -699,7 +701,7 @@ const $ = s => document.querySelector(s);
 const V = SightlineView;      // which errors are in view (the window, known errors, filters, one person): public/view-core.js, shared by every page
 const esc = s => String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 
-const S = { mo:{kv:{},tw:new Map()}, events:[], inventory:[], ref:Date.now(), win:604800000, sil:604800000, filter:null, demo:false, history:[], sample:null, busy:false, lseq:0, aseq:0 };
+const S = { mo:{kv:{},tw:new Map()}, events:[], inventory:[], ref:Date.now(), win:604800000, sil:604800000, filter:null, demo:false, history:[], sample:null, busy:false };
 
 /* ---------- helpers ---------- */
 function ago(ms){
@@ -1020,8 +1022,7 @@ function render(){
   bars("#topReasons",C.topReasons,"reason",C,"reasons");
 
   renderUsersTable(C);
-  if(S.uperson) renderPerson();
-  if(S.aapp) renderApp();
+  renderPerson(); renderApp();
 }
 
 /* ---------- shared item-detail drawer: one device, person or app at a time ---------- */
@@ -1424,7 +1425,7 @@ $("#errView").addEventListener("click",ev=>{
   if(ev.target.closest("[data-emore]")){ S.errShown=(S.errShown||50)+50; renderErrorsView(S.C); return; }
   if(ev.target.closest("[data-eless]")){ S.errShown=50; renderErrorsView(S.C); }
 });
-function renderViewExtras(v){ if(v==="integrations") renderIntegrations(); if(v==="errors"&&S.C) renderErrorsView(S.C); if(v==="alerts") renderAlertsView(); if(v==="google") renderGoogleView(); if(v==="devices") renderDevicesView(); if(v==="policy") renderPolicy(); if(v==="overview") renderSecuritySignals(); }
+function renderViewExtras(v){ if(v==="integrations") renderIntegrations(); if(v==="errors"&&S.C) renderErrorsView(S.C); if(v==="alerts") renderAlertsView(); if(v==="google") renderGoogleView(); if(v==="devices") renderDevicesView(); if(v==="policy") renderPolicy(); if(v==="overview") renderSecuritySignals(); if(v==="people") renderPerson(); if(v==="apps") renderApp(); }
 // Why is a list of errors empty? Say so plainly, and offer to clear the filters when they are the cause.
 function emptyErrors(C,what){
   const on=filterActive(S.fil), clr=on? ' <button type="button" class="ghost" data-fa="clear">Clear filters</button>' : "";
@@ -1460,7 +1461,7 @@ $("#usuggest").addEventListener("keydown",ev=>{
   const all=[...document.querySelectorAll("#usuggest .sg")], i=all.indexOf(document.activeElement);
   if(ev.key==="ArrowDown"&&i<all.length-1){ ev.preventDefault(); all[i+1].focus(); } else if(ev.key==="ArrowUp"){ ev.preventDefault(); if(i>0) all[i-1].focus(); else $("#usearch").focus(); } else if(ev.key==="Escape"){ $("#usearch").focus(); }
 });
-$("#uclear").onclick=()=>{ $("#usearch").value=""; S.pq=""; S.lq=""; clearTimeout(S.autoT); renderSuggest(); markStale(); S.lseq++; S.uperson=null; S.lpool=null; S.lpeople=null; $("#uresult").innerHTML=""; S.pfil=emptyFilter(); renderFilterBars(true); if(S.C) renderUsersTable(S.C); };
+$("#uclear").onclick=()=>{ $("#usearch").value=""; S.pq=""; S.lq=""; clearTimeout(S.autoT); renderSuggest(); markStale(); person.close(); S.uperson=null; put($("#uresult"),""); S.pfil=emptyFilter(); renderFilterBars(true); if(S.C) renderUsersTable(S.C); };
 function bars(sel,list,kind,C,what){
   const el=$(sel); if(!list.length){ el.innerHTML=emptyErrors(C||S.C||{failsAll:[],fails:[]},what||"reasons"); return; }
   const max=list[0][1];
@@ -1542,6 +1543,34 @@ function renderTimeline(C){
 })();
 
 /* ---------- drill-down ---------- */
+/* ---------- looking up one person or one app: what both pages share ---------- */
+// When to ask Okta, what to do with a late answer and which days the numbers cover: public/lookup-core.js, and only there.
+// Here: how to ask, and how both pages say it.
+const DAY=864e5, daysForWindow=()=>S.win? Math.max(1,Math.ceil(S.win/DAY)) : 90;
+const lastDays=ms=>ms<=DAY*1.5? "the last 24 hours" : "the last "+Math.round(ms/DAY)+" days";
+const SLOW_MS=8000;
+async function askOkta(path,name,values,days,fresh){
+  setTimeout(()=>{ renderPerson(); renderApp(); },SLOW_MS+100);          // still waiting by then: the page says so
+  const r=await fetch(path+"?"+values.map(v=>name+"="+encodeURIComponent(v)).join("&")+"&days="+days+(fresh? "&fresh=1" : ""));
+  const j=await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error||("HTTP "+r.status));
+  return {...j,events:j.events||[],truncated:!!j.truncated};
+}
+function mergeById(a,b){ const seen=new Set(), out=[]; for(const e of a.concat(b)){ if(e.id){ if(seen.has(e.id)) continue; seen.add(e.id); } out.push(e); } return out; }
+// the loaded events about one person or app, looked for again only when there are new ones or it is another one
+const remember=find=>{ let of=null, list=null, n=-1, out=null; return x=>{ if(of!==x||list!==S.events||n!==S.events.length){ of=x; list=S.events; n=S.events.length; out=find(x); } return out; }; };
+function put(el,html){ if(el._put===html&&el.innerHTML) return false; el.innerHTML=html; el._put=html; return true; }       // the same again: leave it, so the focus and a selection stay
+// said: where the numbers come from and for which days; note: what is being asked, or what went wrong; again: the button
+function lookupSays(L,words){
+  const st=L.state(), got=st.got, c=SightlineLookup.cover(st,{ref:S.ref,win:S.win,oldest:S.events.length? ts(S.events[0]) : 0}), at=got? new Date(got.at).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}) : "";
+  const days=c.win? lastDays(c.win) : got? "the last 90 days" : "all loaded events", box=(cls,t,b)=>'<div class="lknote'+cls+'" role="status"><span>'+esc(t)+'</span>'+(b||"")+'</div>';
+  const said=got? words.okta+(got.truncated? ", showing the most recent only; narrow the Window for the full picture" : "")+", "+days+", asked at "+at
+                : "From the events already loaded"+words.loaded+", "+(c.since? "since "+stamp(c.since) : days);
+  const instead=!got? "" : c.short? "These numbers are for "+days+"." : "This is what it said at "+at+".";
+  const note=st.asking? box("",(got&&!c.short? "Asking Okta again… " : "Asking Okta for "+lastDays(st.asking*DAY)+"… ")+(got? "Until it answers, t"+instead.slice(1) : "Until it answers, this is what is loaded here.")+(Date.now()-st.since>=SLOW_MS? " It takes longer than usual: when many questions wait for Okta, it can be up to a minute." : ""))
+    : st.error? box(" warn",(!got? "Couldn’t ask Okta" : c.short? "Couldn’t get "+lastDays(daysForWindow()*DAY)+" from Okta" : "Couldn’t refresh from Okta")+" ("+st.error+"). "+(instead||"This only covers the events already loaded."),'<button type="button" class="ghost mini" data-again>Try again</button>') : "";
+  return {win:c.win,said,note,again:got&&!st.error? '<button type="button" class="ghost" data-again'+(st.asking? " disabled" : "")+'>Refresh from Okta</button>' : ""};
+}
+
 /* ---------- user lookup ---------- */
 // Searching a person asks the server to query Okta's System Log for THEM (live, up to 90 days), so it
 // works right after a deploy and does not depend on what has been loaded. Without the backend (file
@@ -1575,25 +1604,16 @@ function findPeopleIn(map,q){
   return exact.length? exact : out;
 }
 const findPeople=q=>findPeopleIn(buildPeople(),q);
-const daysForWindow=()=>S.win? Math.max(1,Math.ceil(S.win/864e5)) : 90;
 const viaOkta=()=>!!(S.live&&S.lookupApi);
-async function fetchOkta(qs){
-  const days=daysForWindow();
-  const r=await fetch("api/user-events?"+qs.map(q=>"q="+encodeURIComponent(q)).join("&")+"&days="+days);
-  const j=await r.json().catch(()=>({}));
-  if(!r.ok) throw new Error(j.error||("HTTP "+r.status));
-  return {events:j.events||[],truncated:!!j.truncated,days};
-}
-function loadedMatches(q){   // events already in the page that mention the text (covers partial words Okta's keyword search may miss)
-  const ql=String(q).toLowerCase();
-  return V.inWindow(S.events,{ref:S.ref,win:S.win}).filter(e=>idRefs(e).some(([a,n])=>a.toLowerCase().includes(ql)||String(n||"").toLowerCase().includes(ql)));
-}
-function mergeById(a,b){ const seen=new Set(), out=[]; for(const e of a.concat(b)){ if(e.id){ if(seen.has(e.id)) continue; seen.add(e.id); } out.push(e); } return out; }
+// what is open: {text} while it is a search, {who,p} once it is one person (had: what the search already found)
+const person=SightlineLookup.create({ask:(q,days,fresh)=>askOkta("api/user-events","q",q.who? [...new Set([[...q.p.alts][0],q.who].filter(x=>x&&x.length>=2))] : queriesFor(q.text),days,fresh),changed:()=>renderPerson()});
+const loadedMatches=remember(q=>{   // events already in the page that mention the text (covers partial words Okta's keyword search may miss)
+  const ql=String(q).toLowerCase(); return S.events.filter(e=>idRefs(e).some(([a,n])=>a.toLowerCase().includes(ql)||String(n||"").toLowerCase().includes(ql)));
+});
 function queriesFor(q){ const qs=[q]; const lp=localPart(q); if(String(q).includes("@")&&lp.length>=2&&lp!==String(q).toLowerCase()) qs.push(lp); return qs; }
 
-function personSlice(p){
-  const base=S.lpool||S.events;
-  return V.slice(base.filter(e=>idRefs(e).some(([a])=>localPart(a)===p.local)),{ref:S.ref,win:S.win,supOf,showKnown:S.showSup,filter:S.pfil});
+function personSlice(p,pool,win){
+  return V.slice(pool.filter(e=>idRefs(e).some(([a])=>localPart(a)===p.local)),{ref:S.ref,win,supOf,showKnown:S.showSup,filter:S.pfil});
 }
 const SIGNIN_RE=/authentication|session|sso|mfa|password|lockout|account\.lock|oauth2/i;
 function summarizePerson(mine){
@@ -1609,78 +1629,53 @@ function summarizePerson(mine){
 }
 function openUser(q){ go("people"); $("#usearch").value=q; S.pq=String(q||"").trim(); S.lq=S.pq; if(S.C) renderUsersTable(S.C); lookupUser(q); $("#userLookup").scrollIntoView({behavior:"smooth",block:"nearest"}); }
 
-// whatever way a lookup ends (found, several matches, nobody), the note under the list is brought up to date
-async function lookupUser(q){ try{ await _lookupUser(q); } finally { if(S.C) renderUsersTable(S.C); } }
-async function _lookupUser(q){
-  q=String(q||"").trim(); const res=$("#uresult"), token=++S.lseq;
-  S.lq=q; S.pwxOpen=new Set(); clearTimeout(S.autoT); renderSuggest(); markStale();
-  S.pfil=emptyFilter(); renderFilterBars(true);
-  S.uperson=null; S.lpool=null; S.lpeople=null; S.lsource="loaded"; S.lnote=""; S.ltrunc=false; S.lqs=null;
-  if(q.length<2){ res.innerHTML='<div class="empty">Type at least 2 characters of an email, username or name.</div>'; return; }
-  if(viaOkta()){
-    res.innerHTML='<div class="empty">Searching Okta for “'+esc(q)+'”…</div>';
-    try{
-      const qs=queriesFor(q), r=await fetchOkta(qs); if(token!==S.lseq) return;
-      S.lpool=mergeById(r.events,loadedMatches(q)); S.lpeople=peopleFrom(S.lpool);
-      S.lsource="okta"; S.ltrunc=r.truncated; S.ldays=r.days; S.lqs=qs;
-    }catch(err){ if(token!==S.lseq) return; S.lnote="Couldn’t search Okta directly ("+err.message+"), so this only covers the events already loaded."; }
-  }
-  const c=findPeopleIn(S.lpeople||buildPeople(),q);
-  if(!c.length){ res.innerHTML=(S.lnote?'<div class="empty">'+esc(S.lnote)+'</div>':"")+'<div class="empty">No one matching “'+esc(q)+'” was found'+(S.lsource==="okta"?' in Okta’s log for the last '+S.ldays+' days (try a longer Window above)':(S.catchingUp?' (history is still loading, so try again in a few minutes)':' in the loaded events'))+'.</div>'; return; }
-  if(c.length===1){ S.uperson=c[0]; renderPerson(); return; }
-  res.innerHTML=(S.lnote?'<div class="empty">'+esc(S.lnote)+'</div>':"")+'<p class="hint">'+c.length+' people match. Pick one:</p><div class="cands">'+c.slice(0,15).map(p=>
-    '<button class="cand" data-pick="'+esc(p.local)+'"><span>'+esc(p.name||[...p.alts][0])+' <span class="ids">'+esc([...p.alts].join(", "))+'</span></span><span class="ct">'+fmtN(p.f)+' errors, '+fmtN(p.n)+' events</span></button>').join("")+'</div>'+(c.length>15?'<div class="empty">Showing 15 of '+c.length+'. Type more to narrow it down.</div>':"");
+function lookupUser(q){
+  q=String(q||"").trim(); S.lq=q; S.pwxOpen=new Set(); clearTimeout(S.autoT); renderSuggest(); markStale();
+  S.pfil=emptyFilter(); S.uperson=null; person.close(); put($("#uresult"),q.length<2? '<div class="empty">Type at least 2 characters of an email, username or name.</div>' : "");
+  if(q.length>=2) person.open({text:q});
+  renderPerson(); renderFilterBars(true); if(S.C) renderUsersTable(S.C);
 }
-// the person is chosen from a list: ask Okta for exactly that person's events (every login they have)
-async function pickPerson(p){
-  S.uperson=p; const token=++S.lseq;
-  if(viaOkta()){
-    $("#uresult").innerHTML='<div class="empty">Loading '+esc(p.name||[...p.alts][0])+' from Okta…</div>';
-    try{ await refetchPerson(p,token); }catch(err){ S.lnote="Couldn’t load this person from Okta ("+err.message+"), so this uses the events already found."; S.ldays=daysForWindow(); }
-    if(token!==S.lseq) return;
-  }
-  renderPerson();
-}
-async function refetchPerson(p,token){
-  const qs=[...new Set([[...p.alts][0],p.local].filter(x=>x&&x.length>=2))];
-  const r=await fetchOkta(qs); if(token!==undefined&&token!==S.lseq) return;
-  S.lpool=mergeById(r.events,loadedMatches(p.local)); S.lsource="okta"; S.ltrunc=r.truncated; S.ldays=r.days; S.lqs=qs; S.lnote="";
-}
+// chosen from a list: ask Okta for exactly that person's events (every login they have)
+function pickPerson(p){ const st=person.state(); person.open({who:p.local,p,had:st&&st.got? st.got.events : []}); renderPerson(); }
 
 function renderPerson(){
-  const p=S.uperson, res=$("#uresult"); if(!p){ return; }
-  // the Window changed (or the person was just picked): fetch the right number of days from Okta, then redraw
-  if(S.lsource==="okta"&&viaOkta()&&S.ldays!==daysForWindow()&&!S.lbusy){
-    S.lbusy=true; const t=S.lseq;
-    refetchPerson(p,t).catch(err=>{ S.lnote="Couldn’t refresh from Okta ("+err.message+")."; S.ldays=daysForWindow(); }).finally(()=>{ S.lbusy=false; if(S.uperson===p) renderPerson(); });
-    return;
+  const res=$("#uresult"); if(!person.state()||S.view!=="people") return;           // not on screen: nothing is drawn, and nothing asked
+  if(viaOkta()) person.want(daysForWindow());
+  const st=person.state(), q=st.query, says=lookupSays(person,{okta:"Searched Okta live",loaded:""});
+  const pool=V.inWindow(mergeById(st.got? st.got.events : q.had||[],loadedMatches(q.who||q.text)),{ref:S.ref,win:says.win}), all=peopleFrom(pool); S.ufound=all;
+  const found=q.who? [all.get(q.who)||q.p] : findPeopleIn(all,q.text), one=found.length===1? found[0] : null, typed=String(q.text||"").toLowerCase();
+  // one person, for sure: the exact login was typed, or Okta knows nobody else
+  if(one&&(q.who||st.got||one.local===typed||[...one.alts].some(a=>a.toLowerCase()===typed))){ q.who=one.local; q.p=one; }
+  const p=one&&(q.who||!st.asking)? one : null;
+  if(!p){
+    S.uperson=null;
+    put(res,says.note+(found.length? '<p class="hint">'+(found.length===1? "1 person matches" : found.length+" people match")+(st.asking&&!st.got? " so far" : "")+'. Pick one:</p><div class="cands">'+found.slice(0,15).map(p=>
+      '<button class="cand" data-pick="'+esc(p.local)+'"><span>'+esc(p.name||[...p.alts][0])+' <span class="ids">'+esc([...p.alts].join(", "))+'</span></span><span class="ct">'+fmtN(p.f)+' errors, '+fmtN(p.n)+' events</span></button>').join("")+'</div>'+(found.length>15?'<div class="empty">Showing 15 of '+found.length+'. Type more to narrow it down.</div>':"")
+      : '<div class="empty">No one matching “'+esc(q.text)+'” was found'+(st.got?' in Okta’s log for '+lastDays(says.win||90*DAY)+' (try a longer Window above)' : ' in the loaded events'+(S.catchingUp?' (history is still loading)':''))+(st.asking? " yet" : "")+'.</div>'));
+    renderFilterBars(); return;
   }
-  const sl=personSlice(p), kn=sl.hidden.length, knOut=S.showSup? 0 : kn; S.pwxOpen=S.pwxOpen||new Set();
+  S.uperson=p;
+  const sl=personSlice(p,pool,says.win), kn=sl.hidden.length, knOut=S.showSup? 0 : kn; S.pwxOpen=S.pwxOpen||new Set();
   S.lcounts.person=countBy(sl.failsAll,catOf);
   const mine=sl.events.filter(e=>!isFail(e)).concat(sl.fails), sm=summarizePerson(mine);        // the known-errors rule and the filters narrow the ERRORS; successful events stay
   const only=$("#ufail")? $("#ufail").checked : true;
   const rows=(only? sm.fails : mine).slice().sort((a,b)=>ts(b)-ts(a));
-  const winTxt=S.win? "the last "+Math.round(S.win/864e5)+" day"+(S.win>864e5*1.5?"s":"") : (S.lsource==="okta"?"the last 90 days":"all loaded events");
-  const src=S.lsource==="okta"? "Searched Okta live"+(S.ltrunc?", showing the most recent events only; narrow the Window for the full picture":"")
-                              : "From the events already loaded";
-  res.innerHTML='<div><b>'+esc(p.name||p.local)+'</b></div><div class="ids">Logins seen: '+esc([...p.alts].join(", "))+', '+esc(src)+', '+esc(winTxt)+' (change “Window” above)</div>'+
-    (S.lnote?'<div class="empty">'+esc(S.lnote)+'</div>':"")+
+  const drawn=put(res,'<div><b>'+esc(p.name||p.local)+'</b></div><div class="ids">Logins seen: '+esc([...p.alts].join(", "))+', '+esc(says.said)+' (change “Window” above)</div>'+says.note+
     '<div class="ukpis">'+[["Events",fmtN(sm.events+knOut),""],["Errors",fmtN(sm.fails.length),sm.fails.length?"bad":""],["Assignment / provisioning",fmtN(sm.assign),sm.assign?"warn":""],
       ["Sign-in & password",fmtN(sm.signin),sm.signin?"warn":""],["Apps affected",fmtN(sm.apps),""],["Last error",sm.lastFail?ago(Date.now()-sm.lastFail):"—",""]]
       .map(k=>'<div class="ukpi '+k[2]+'"><div class="l">'+k[0]+'</div><div class="v">'+k[1]+'</div></div>').join("")+'</div>'+
     (sm.why.length? '<div class="why"><b>What is going wrong</b>'+sm.why.map((w,i)=>'<div class="wrow"><div>'+fmtN(w.n)+'× '+esc(w.reason)+(w.apps.length?' <span class="ids">('+esc(w.apps.join(", "))+')</span>':"")+' <button type="button" class="ghost mini" data-pwx="'+i+'">What does this mean?</button></div><div class="xexp" id="pwx-'+i+'" hidden></div></div>').join("")+'</div>'
                    : (sl.failsAll.length? '<div class="empty">No errors match your filters. <button type="button" class="ghost" data-fa="clear" data-fs="person">Clear filters</button></div>' : '<div class="empty">'+(knOut? "Only known errors for this person in this window." : "No errors for this person in this window.")+'</div>'))+googlePersonHTML(p)+
     '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0"><label class="ctl"><input type="checkbox" id="ufail" '+(only?"checked":"")+'> errors only</label><span class="ctl">'+fmtN(rows.length)+' events</span>'+knownToggle(kn,"uShowSup")+'<span class="spacer"></span>'+
-    (S.lsource==="okta"?'<button id="urefresh" class="ghost">Refresh from Okta</button>':"")+
+    says.again+
     '<button id="uask" class="ghost">Ask Iris about this person</button><button id="uexp" class="ghost">Export CSV</button></div>'+
     '<div class="scroll"><table><tr><th>Time</th><th>Result</th><th>Event</th><th>App</th><th>Source</th><th>Reason</th></tr>'+
     (rows.slice(0,50).map(e=>'<tr><td class="mono">'+esc(stamp(e.published))+'</td><td><span class="pill '+(isFail(e)?"f":(e.outcome&&e.outcome.result==="SUCCESS"?"s":"o"))+'">'+esc(e.outcome&&e.outcome.result||"—")+'</span>'+(isFail(e)? knownMark(e) : "")+'</td><td class="mono">'+esc(e.eventType)+'</td><td>'+esc(appOf(e)||"—")+'</td><td class="mono">'+esc(e.ip? e.ip+(e.city&&e.city!=="null"?", "+e.city:"") : "—")+'</td><td title="'+esc(e.outcome&&e.outcome.reason||"")+'">'+esc(normErr(e.outcome&&e.outcome.reason||""))+'</td></tr>').join("")||'<tr><td colspan="6" class="empty">No matching events.</td></tr>')+
-    '</table></div>'+(rows.length>50?'<div class="empty">Showing the 50 most recent.</div>':"");
+    '</table></div>'+(rows.length>50?'<div class="empty">Showing the 50 most recent.</div>':""));
   $("#ufail").onchange=renderPerson;
   $("#uask").onclick=()=>ask("Help me troubleshoot the errors for the user "+([...p.alts][0])+". What is going wrong and what should I check in Okta?");
   $("#uexp").onclick=()=>exportCsv(rows);
-  if($("#urefresh")) $("#urefresh").onclick=()=>{ S.ldays=-1; renderPerson(); };   // forces a fresh fetch
-  S.pwhy=sm.why; sm.why.forEach((w,i)=>{ if(S.pwxOpen.has(i)) personExplain(i,true); });
+  S.pwhy=sm.why; if(drawn) sm.why.forEach((w,i)=>{ if(S.pwxOpen.has(i)) personExplain(i,true); });
   renderFilterBars();
 }
 // "What does this mean?" on a line of the person's results: same assistant, same cache as the list rows
@@ -1707,8 +1702,9 @@ $("#hsearch").addEventListener("keydown",e=>{ if(e.key==="Enter"){ e.preventDefa
 $("#usearch").addEventListener("keydown",e=>{ if(e.key==="Enter"){ e.preventDefault(); lookupUser($("#usearch").value); } });
 
 $("#uresult").addEventListener("click",ev=>{
+  if(ev.target.closest("[data-again]")){ person.again(daysForWindow()); return; }
   const b=ev.target.closest("[data-pick]"); if(!b) return;
-  const p=(S.lpeople||buildPeople()).get(b.dataset.pick); if(p) pickPerson(p);
+  const p=S.ufound&&S.ufound.get(b.dataset.pick); if(p) pickPerson(p);
 });
 
 /* ---------- app lookup ---------- */
@@ -1731,91 +1727,64 @@ function findApps(q){
   return exact.length? exact : out;
 }
 const viaOktaApps=()=>!!(S.live&&S.appLookupApi);
-async function fetchAppErrors(app){
-  const ids=[...app.ids].slice(0,3), days=daysForWindow();
-  const r=await fetch("api/app-events?"+ids.map(i=>"id="+encodeURIComponent(i)).join("&")+"&days="+days);
-  const j=await r.json().catch(()=>({}));
-  if(!r.ok) throw new Error(j.error||("HTTP "+r.status));
-  return {events:j.events||[],truncated:!!j.truncated,filtered:j.serverFiltered!==false,days};
-}
+const appLook=SightlineLookup.create({ask:(q,days,fresh)=>askOkta("api/app-events","id",[...q.app.ids].slice(0,3),days,fresh),changed:()=>renderApp()});
+const loadedAppErrors=remember(app=>S.events.filter(e=>isFail(e)&&(appOf(e)===app.name||(e.target||[]).concat(e.actor||[]).some(x=>app.ids.has(x.id)))));
 function openApp(q){ go("apps"); $("#asearch").value=q; lookupApp(q); $("#appLookup").scrollIntoView({behavior:"smooth",block:"nearest"}); }
-async function lookupApp(q){
-  q=String(q||"").trim(); const res=$("#aresult"); ++S.aseq;
-  S.afil=emptyFilter(); renderFilterBars(true);
-  S.aapp=null; S.aevents=null; S.asource="loaded"; S.anote="";
-  if(q.length<2){ res.innerHTML='<div class="empty">Type at least 2 characters of an app name.</div>'; return; }
+function appSlice(app,got,win){
+  return V.slice(mergeById(got? got.events : [],loadedAppErrors(app)),{ref:S.ref,win,supOf,showKnown:S.showSup,filter:S.afil});
+}
+function lookupApp(q){
+  q=String(q||"").trim(); const res=$("#aresult"); S.afil=emptyFilter(); S.aapp=null; appLook.close(); renderFilterBars(true);
+  if(q.length<2){ put(res,'<div class="empty">Type at least 2 characters of an app name.</div>'); return; }
   const c=findApps(q);
-  if(!c.length){ res.innerHTML='<div class="empty">No app matching “'+esc(q)+'” was found'+(S.catchingUp?' (history is still loading, so try again in a few minutes)':'')+'.</div>'; return; }
-  if(c.length===1){ await pickApp(c[0]); return; }
-  res.innerHTML='<p class="hint">'+c.length+' apps match. Pick one:</p><div class="cands">'+c.slice(0,15).map(a=>
-    '<button class="cand" data-apick="'+esc(a.name.toLowerCase())+'"><span>'+esc(a.name)+'</span><span class="ct">'+(a.n? fmtN(a.f)+' errors, '+fmtN(a.n)+' events' : '')+'</span></button>').join("")+'</div>'+(c.length>15?'<div class="empty">Showing 15 of '+c.length+'. Type more to narrow it down.</div>':"");
+  if(!c.length){ put(res,'<div class="empty">No app matching “'+esc(q)+'” was found'+(S.catchingUp?' (history is still loading, so try again in a few minutes)':'')+'.</div>'); return; }
+  if(c.length===1){ pickApp(c[0]); return; }
+  put(res,'<p class="hint">'+c.length+' apps match. Pick one:</p><div class="cands">'+c.slice(0,15).map(a=>
+    '<button class="cand" data-apick="'+esc(a.name.toLowerCase())+'"><span>'+esc(a.name)+'</span><span class="ct">'+(a.n? fmtN(a.f)+' errors, '+fmtN(a.n)+' events' : '')+'</span></button>').join("")+'</div>'+(c.length>15?'<div class="empty">Showing 15 of '+c.length+'. Type more to narrow it down.</div>':""));
 }
-async function pickApp(app){
-  const token=++S.aseq; S.aapp=app; S.aevents=null; S.asource="loaded"; S.anote="";
-  if(viaOktaApps()&&app.ids.size){
-    $("#aresult").innerHTML='<div class="empty">Asking Okta for the errors of '+esc(app.name)+'…</div>';
-    try{ const r=await fetchAppErrors(app); if(token!==S.aseq) return; S.aevents=r.events; S.atrunc=r.truncated; S.afiltered=r.filtered; S.adays=r.days; S.asource="okta"; }
-    catch(err){ if(token!==S.aseq) return; S.anote="Couldn’t ask Okta directly ("+err.message+"), so this only covers the events already loaded."; }
-  }
-  renderApp();
-}
-function appSlice(app){
-  const base=S.aevents||S.events.filter(e=>appOf(e)===app.name);
-  return V.slice(base,{ref:S.ref,win:S.win,supOf,showKnown:S.showSup,filter:S.afil});
-}
-function dayBars(errs){
-  const n=Math.min(90,daysForWindow()), D=864e5, end=Math.ceil(S.ref/D)*D, start=end-n*D, c=new Array(n).fill(0);
+function pickApp(app){ S.aapp=app; appLook.open({app}); put($("#aresult"),""); renderApp(); }
+function dayBars(errs,win){
+  const n=win? Math.min(90,Math.max(1,Math.ceil(win/DAY))) : 90, D=DAY, end=Math.ceil(S.ref/D)*D, start=end-n*D, c=new Array(n).fill(0);
   for(const e of errs){ const i=Math.floor((ts(e)-start)/D); if(i>=0&&i<n) c[i]++; }
   const mx=Math.max(1,...c), W=760, H=80, bw=W/n;
   return '<svg width="100%" viewBox="0 0 '+W+' '+(H+4)+'" role="img" aria-label="Errors per day">'+c.map((v,i)=>{ const h=Math.max(v?3:1,v/mx*H);
     return '<rect x="'+(i*bw+(bw-Math.max(2,Math.min(bw*.6,40)))/2).toFixed(1)+'" y="'+(H-h).toFixed(1)+'" width="'+Math.max(2,Math.min(bw*.6,40)).toFixed(1)+'" height="'+h.toFixed(1)+'" rx="2" style="fill:'+(v?"var(--barfail)":"var(--border)")+'"><title>'+esc(new Date(start+i*D).toLocaleDateString())+': '+v+' errors</title></rect>'; }).join("")+'</svg>';
 }
 function renderApp(){
-  const app=S.aapp, res=$("#aresult"); if(!app) return;
-  // the Window changed, or Refresh was clicked: ask Okta for the right number of days, then redraw
-  if(S.asource==="okta"&&viaOktaApps()&&S.adays!==daysForWindow()&&!S.abusy){
-    S.abusy=true; const t=S.aseq;
-    fetchAppErrors(app).then(r=>{ if(t!==S.aseq) return; S.aevents=r.events; S.atrunc=r.truncated; S.afiltered=r.filtered; S.adays=r.days; S.anote=""; })
-      .catch(err=>{ S.anote="Couldn’t refresh from Okta ("+err.message+")."; S.adays=daysForWindow(); })
-      .finally(()=>{ S.abusy=false; if(S.aapp===app) renderApp(); });
-    return;
-  }
-  const sl=appSlice(app), allErrs=sl.failsAll, errs=sl.fails.slice().sort((a,b)=>ts(b)-ts(a)), kn=sl.hidden.length, filtered=filterActive(S.afil);
+  const res=$("#aresult"); if(!appLook.state()||S.view!=="apps") return;             // not on screen: nothing is drawn, and nothing asked
+  const app=appLook.state().query.app; if(viaOktaApps()&&app.ids.size) appLook.want(daysForWindow());
+  const got=appLook.state().got, says=lookupSays(appLook,{okta:"Failures and denies, straight from Okta"+(got&&got.serverFiltered===false? " (Okta could not pre-filter, so the errors were picked out here)" : ""),loaded:" (errors only)"});
+  const sl=appSlice(app,got,says.win), allErrs=sl.failsAll, errs=sl.fails.slice().sort((a,b)=>ts(b)-ts(a)), kn=sl.hidden.length, filtered=filterActive(S.afil);
   S.lcounts.app=countBy(allErrs,catOf);
   const people=V.countPeople(errs);
   const why=top(countBy(errs,e=>normErr(reasonOf(e))),6).map(([reason,n])=>({reason,n,people:V.countPeople(errs.filter(e=>normErr(reasonOf(e))===reason))}));
   const last=errs.length? ts(errs[0]) : 0;
-  const winTxt=S.win? "the last "+Math.round(S.win/864e5)+" day"+(S.win>864e5*1.5?"s":"") : (S.asource==="okta"?"the last 90 days":"all loaded events");
-  const src=S.asource==="okta"? "Asked Okta directly for failures and denies"+(S.atrunc?", showing the most recent only; narrow the Window for the full picture":"")+(S.afiltered===false?" (Okta could not pre-filter, so the errors were picked out here)":"")
-                              : "From the events already loaded (errors only)";
-  res.innerHTML='<div><b>'+esc(app.name)+'</b></div><div class="ids">'+esc(src)+', '+esc(winTxt)+' (change “Window” above)</div>'+
-    (S.anote?'<div class="empty">'+esc(S.anote)+'</div>':"")+
+  put(res,'<div><b>'+esc(app.name)+'</b></div><div class="ids">'+esc(says.said)+' (change “Window” above)</div>'+says.note+
     '<div class="ukpis">'+[["Errors",fmtN(errs.length),errs.length?"bad":""],["People affected",fmtN(people),people?"warn":""],["Kinds of error",fmtN(new Set(errs.map(reasonOf)).size),""],["Last error",last?ago(Date.now()-last):"—",""]]
       .map(k=>'<div class="ukpi '+k[2]+'"><div class="l">'+k[0]+'</div><div class="v">'+k[1]+'</div></div>').join("")+'</div>'+
-    (errs.length? '<div class="ids">Errors per day</div>'+dayBars(errs)+'<div class="why"><b>What is going wrong</b>'+why.map(w=>'<div>'+fmtN(w.n)+'× '+esc(w.reason)+(w.people?' <span class="ids">('+fmtN(w.people)+' '+(w.people===1?"person":"people")+')</span>':"")+'</div>').join("")+'</div>'
+    (errs.length? '<div class="ids">Errors per day</div>'+dayBars(errs,says.win)+'<div class="why"><b>What is going wrong</b>'+why.map(w=>'<div>'+fmtN(w.n)+'× '+esc(w.reason)+(w.people?' <span class="ids">('+fmtN(w.people)+' '+(w.people===1?"person":"people")+')</span>':"")+'</div>').join("")+'</div>'
                  : (filtered&&allErrs.length? '<div class="empty">No errors match your filters ('+fmtN(allErrs.length)+' hidden). <button type="button" class="ghost" data-fa="clear" data-fs="app">Clear filters</button></div>' : '<div class="empty">'+(kn&&!S.showSup? "Only known errors for this app in this window." : "No errors for this app in this window.")+'</div>'))+
     '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0"><span class="ctl">'+fmtN(errs.length)+' errors'+(filtered? ' (of '+fmtN(allErrs.length)+')' : '')+'</span>'+knownToggle(kn,"aShowSup")+'<span class="spacer"></span>'+
-    (S.asource==="okta"?'<button id="arefresh" class="ghost">Refresh from Okta</button>':"")+
+    says.again+
     '<button id="aask" class="ghost">Ask Iris about this app</button><button id="aexp" class="ghost">Export CSV</button></div>'+
     '<div class="scroll"><table><tr><th>Time</th><th>Result</th><th>Event</th><th>Person</th><th>Source</th><th>Reason</th></tr>'+
     (errs.slice(0,50).map(e=>{ const r=idRefs(e)[0]; return '<tr><td class="mono">'+esc(stamp(e.published))+'</td><td><span class="pill f">'+esc(RESW[e.outcome&&e.outcome.result]||e.outcome&&e.outcome.result||"—")+'</span>'+knownMark(e)+'</td><td class="mono">'+esc(e.eventType)+'</td><td>'+esc(r? r[0] : "—")+'</td><td class="mono">'+esc(e.ip? e.ip+(e.city&&e.city!=="null"?", "+e.city:"") : "—")+'</td><td title="'+esc(e.outcome&&e.outcome.reason||"")+'">'+esc(normErr(e.outcome&&e.outcome.reason||""))+'</td></tr>'; }).join("")||'<tr><td colspan="6" class="empty">No errors.</td></tr>')+
-    '</table></div>'+(errs.length>50?'<div class="empty">Showing the 50 most recent.</div>':"");
+    '</table></div>'+(errs.length>50?'<div class="empty">Showing the 50 most recent.</div>':""));
   $("#aask").onclick=()=>ask("Help me troubleshoot the errors for the app “"+app.name+"”. What is going wrong and what should I check in Okta?");
   $("#aexp").onclick=()=>exportCsv(errs);
-  if($("#arefresh")) $("#arefresh").onclick=()=>{ S.adays=-1; renderApp(); };
   renderFilterBars();
 }
 $("#ago").onclick=()=>lookupApp($("#asearch").value);
 $("#asearch").addEventListener("keydown",e=>{ if(e.key==="Enter"){ e.preventDefault(); lookupApp($("#asearch").value); } });
 $("#asearch").addEventListener("input",()=>{ const q=$("#asearch").value; $("#alist").innerHTML= q.trim().length<2? "" : findApps(q).slice(0,15).map(a=>'<option value="'+esc(a.name)+'"></option>').join(""); });
-$("#aresult").addEventListener("click",ev=>{ const b=ev.target.closest("[data-apick]"); if(!b) return; const a=buildApps().get(b.dataset.apick); if(a) pickApp(a); });
+$("#aresult").addEventListener("click",ev=>{ if(ev.target.closest("[data-again]")){ appLook.again(daysForWindow()); return; } const b=ev.target.closest("[data-apick]"); if(!b) return; const a=buildApps().get(b.dataset.apick); if(a) pickApp(a); });
 // the top-bar box finds either a person or an app
 function openFind(v){
   v=String(v||"").trim(); if(v.length<2) return;
   if(v.includes("@")){ openUser(v); return; }
   const ppl=findPeopleIn(buildPeople(),v).length, apps=findApps(v).length;
   if(apps&&!ppl){ openApp(v); return; }
-  if(apps&&ppl){ $("#asearch").value=v; lookupApp(v); }   // both match: fill both cards, then show the person
+  if(apps&&ppl){ $("#asearch").value=v; lookupApp(v); }   // both match: both are filled, the person is shown, and Okta is asked for the app only when its page is opened
   openUser(v);
 }
 
@@ -3140,7 +3109,7 @@ $("#view-policy").addEventListener("input",ev=>{ if(ev.target.id==="pName"){ S.p
 /* ---------- loading ---------- */
 function setData(events,inv,demo){
   S.live=false; clearTimeout(S.liveTimer); S.seen=null; S.invItems=null; S.catchingUp=false;
-  S.events=events; S.inventory=inv||[]; S.demo=!!demo; S.people=null; S.uperson=null; S.lpool=null; S.lpeople=null; S.lsource=null; $("#uresult").innerHTML=""; if(S.demo) googleDemoOn(); else googleOff(); S.aapp=null; S.aevents=null; S.appsIdx=null; $("#aresult").innerHTML="";
+  S.events=events; S.inventory=inv||[]; S.demo=!!demo; S.people=null; S.uperson=null; person.close(); put($("#uresult"),""); if(S.demo) googleDemoOn(); else googleOff(); S.aapp=null; appLook.close(); S.appsIdx=null; put($("#aresult"),"");
   S.ref = demo? Date.now() : (events.length? events.reduce((m,e)=>Math.max(m,ts(e)),0) : Date.now());
   render();
 }
