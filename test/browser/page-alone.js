@@ -13,6 +13,9 @@ const fail = (minutesAgo, login, app, reason, more) => Object.assign({ id: "e" +
   target: [{ type: "User", id: "u-" + login, alternateId: login, displayName: login }, { type: "AppInstance", id: "0oa" + app, alternateId: app, displayName: app }] }, more);
 // one Google grant
 const grant = (minutesAgo, who, app, scopes, more) => Object.assign({ id: "g" + (++n), time: NOW - minutesAgo * 6e4, actor: who, ip: "192.0.2.9", type: "authorize", app, clientId: app.toLowerCase().replace(/\W/g, "") + ".apps.example.com", scopes, rejection: "", api: "", method: "", count: 1 }, more);
+// how far a security scan is, the shape the server sends
+const scanned = more => Object.assign({ state: "done", step: "accounts", searchedDays: 30, startedAt: new Date(NOW - 9000).toISOString(), finishedAt: new Date(NOW).toISOString(), failuresAndDeniesScanned: 1240, truncatedByLimit: false, reachesBackTo: new Date(NOW - 30 * 864e5).toISOString(),
+  passwordSprayIndicators: [], possibleCompromisedAccounts: [], accountsToCheck: 15, accountsChecked: 15, accountsNotChecked: 0 }, more);
 const device = (hostname, serial, more) => Object.assign({ hostname, serial, uuid: "uuid-" + serial, platform: "darwin", platformVersion: "15.1", lastSeen: new Date(NOW - 6e5).toISOString(), health: { score: 92, band: "healthy" } }, more);
 
 async function open({ world = {}, view = "overview", width = 1440, height = 900, reducedMotion = "reduce" } = {}) {
@@ -34,7 +37,8 @@ async function open({ world = {}, view = "overview", width = 1440, height = 900,
     "/api/user-events": u => w.user(u.searchParams.getAll("q"), +u.searchParams.get("days")), "/api/app-events": u => w.app(u.searchParams.getAll("id"), +u.searchParams.get("days")), "/api/alerts/feed": () => ({ serverTime: NOW, alerts: w.alerts }), "/api/slack": () => w.slack || { configured: false },
     "/api/policy": () => ({ suppressions: w.suppressions, approvals: w.approvals, alertRules: null, geoRules: [], meta: { version: 1, persistent: true, canEdit: true, actor: { name: "unknown" }, roleBased: false } }),
     "/api/google/events": () => ({ events: w.google, total: w.google.length, seq: w.google.length, epoch: 1, serverTime: NOW }),
-    "/api/security/suspicious-activity": () => ({ searchedDays: 7, failuresAndDeniesScanned: 120, passwordSprayIndicators: w.spray, possibleCompromisedAccounts: w.compromised }),
+    // the security scan: w.scan(how, body, days) gives how far it is, as the server says it; without it the scan is done at once and found w.spray and w.compromised
+    "/api/security/scan": (u, how, body) => w.scan ? w.scan(how, body, +u.searchParams.get("days")) : scanned({ passwordSprayIndicators: w.spray, possibleCompromisedAccounts: w.compromised }),
     "/api/osctrl/devices": u => w.deviceList ? w.deviceList(u.searchParams.get("q") || "") : { devices: w.devices, total: w.devices.length, left: 0 },      // null: osctrl is in trouble
   };
   // the device list and one device: a name that fits several devices is refused, as the real server does
@@ -51,7 +55,7 @@ async function open({ world = {}, view = "overview", width = 1440, height = 900,
       if (dv) { const q = decodeURIComponent(dv[1]), a = oneDevice(q); await hold(w.deviceWait(q)); return route.fulfill(a).catch(() => {}); }
       if (p === "/api/explain-error") return route.fulfill({ json: { text: await hold(w.explain(body)), cached: false } }).catch(() => {});
       if (p === "/api/chat") return route.fulfill({ json: { text: "Iris answers." } });
-      const j = answers[p] ? await hold(answers[p](u)) : null; if (j && j.fail) return route.fulfill({ status: 502, json: { error: j.fail } }).catch(() => {}); return route.fulfill(j ? { json: j } : { status: answers[p] ? 502 : 404, json: { error: answers[p] ? "osctrl lookup failed: osctrl did not answer within 20 seconds." : "not found" } });
+      const j = answers[p] ? await hold(answers[p](u, route.request().method(), body)) : null; if (j && j.fail) return route.fulfill({ status: 502, json: { error: j.fail } }).catch(() => {}); return route.fulfill(j ? { json: j } : { status: answers[p] ? 502 : 404, json: { error: answers[p] ? "osctrl lookup failed: osctrl did not answer within 20 seconds." : "not found" } });
     }
     const f = path.join(PUB, p === "/" ? "index.html" : decodeURIComponent(p));
     if (!f.startsWith(PUB + path.sep) || !fs.existsSync(f)) return route.fulfill({ status: 404, body: "" });
@@ -69,4 +73,4 @@ async function open({ world = {}, view = "overview", width = 1440, height = 900,
 }
 // one alert the server raised; slack is what happened to its message
 const alert = (minutesAgo, slack, more) => { const at = new Date(NOW - minutesAgo * 6e4).toISOString(), id = "sa_" + (++n); return Object.assign({ id, createdAt: at, ts: at, ruleId: "r1", ruleName: "Too many errors", type: "spike", severity: "warn", title: "Alert " + id, body: "12 errors in the last hour", link: { view: "errors" }, slack }, more); };
-module.exports = { open, fail, grant, device, alert, NOW };
+module.exports = { open, fail, grant, device, alert, scanned, NOW };
