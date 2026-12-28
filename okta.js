@@ -145,11 +145,11 @@ function createOkta(cfg, opts = {}) {
 
   // The lookups' shared loop: page through one address into `into` until there is no next page, Okta sends an empty page,
   // or the page or event cap is reached (then into.truncated). With into.seen, events without an id or seen before are
-  // skipped, and so is any event `keep` rejects.
-  async function collect(url, into, keep) {
+  // skipped, and so is any event `keep` rejects. `onPage` hears about every page that came in.
+  async function collect(url, into, { keep, onPage, max = cfg.lookupMaxEvents } = {}) {
     let pages = 0;
     while (url) {
-      if (pages >= cfg.lookupMaxPages || into.events.length >= cfg.lookupMaxEvents) { into.truncated = true; break; }
+      if (pages >= cfg.lookupMaxPages || into.events.length >= max) { into.truncated = true; break; }
       const { json, next } = await oktaGet(url, 0, "ask"); pages++;
       if (!json.length) break;
       for (const raw of json) {
@@ -160,6 +160,7 @@ function createOkta(cfg, opts = {}) {
         }
         into.events.push(e);
       }
+      if (onPage) onPage(into);
       url = next;
     }
   }
@@ -184,22 +185,30 @@ function createOkta(cfg, opts = {}) {
     const since = daysAgo(days), url = filter => logsUrl([["since", since], ["filter", filter], ["limit", "1000"], ["sortOrder", "DESCENDING"]]);
     let into = { events: [], seen: new Set(), truncated: false }, serverFiltered = true;
     const about = ids.flatMap(id => [`target.id eq "${id}"`, `actor.id eq "${id}"`]);
-    try { await collect(url(`(${about.join(" or ")}) and (outcome.result eq "FAILURE" or outcome.result eq "DENY")`), into, isFail); }
+    try { await collect(url(`(${about.join(" or ")}) and (outcome.result eq "FAILURE" or outcome.result eq "DENY")`), into, { keep: isFail }); }
     catch (err) {
       if (!/Okta 400/.test(String(err.message))) throw err;
       serverFiltered = false; into = { events: [], seen: new Set(), truncated: false };
-      for (const one of about) await collect(url(one), into, isFail);
+      for (const one of about) await collect(url(one), into, { keep: isFail });
     }
     capNewest(into);
     return { ids, days, since, serverFiltered, truncated: into.truncated, count: into.events.length, events: into.events };
   }
 
-  // Every FAILURE and DENY in the org (never every event: that would be the whole log), for the security sweep.
-  // Kept as Okta sent them, not de-duplicated or re-sorted.
-  async function searchFailures(days) {
+  // The two questions of the security scan. Both ask for sign-ins only: until December 2026 the scan read every failure of any
+  // kind and everything its accounts did, which took minutes and, at a busy company, reached the limit after a few days.
+  const SIGNINS = '(eventType sw "user.session." or eventType sw "user.authentication.")';      // the same events as SIGNIN_EVENT in security.js
+  // Every failed or blocked sign-in in the org, newest first. They stay on the server, so only the number of questions limits them.
+  async function searchSignInFailures(days, { onPage } = {}) {
     const since = daysAgo(days), into = { events: [], seen: null, truncated: false };
-    for (const res of ["FAILURE", "DENY"]) await collect(logsUrl([["since", since], ["filter", 'outcome.result eq "' + res + '"'], ["limit", "1000"], ["sortOrder", "DESCENDING"]]), into);
+    await collect(logsUrl([["since", since], ["filter", SIGNINS + ' and (outcome.result eq "FAILURE" or outcome.result eq "DENY")'], ["limit", "1000"], ["sortOrder", "DESCENDING"]]), into, { onPage, max: Infinity });
     return { days, since, truncated: into.truncated, events: into.events };
+  }
+  // One person's sign-ins between two moments, oldest first: one question, up to 1000 of them, and whether there are more. Who asks
+  // decides from when to go on (security.js skips what cannot matter). By name (q=), because `alternateId eq` misses other capitals.
+  async function searchSignIns(q, { since, until }) {
+    const { json, next } = await oktaGet(logsUrl([["since", since], ["until", until], ["q", q], ["filter", SIGNINS], ["limit", "1000"], ["sortOrder", "ASCENDING"]]), 0, "ask");
+    return { events: json.map(slim), more: !!next && json.length > 0 };
   }
 
   /* ------------------------------------------------------------ the app inventory */
@@ -216,7 +225,7 @@ function createOkta(cfg, opts = {}) {
     return out;
   }
 
-  return { readRange, searchUser, searchAppFailures, searchFailures, listApps, rateStatus, _pacing: { rl, gate, noteHeaders, note429, get: oktaGet } };   // _pacing: for the tests only
+  return { readRange, searchUser, searchAppFailures, searchSignInFailures, searchSignIns, listApps, rateStatus, _pacing: { rl, gate, noteHeaders, note429, get: oktaGet } };   // _pacing: for the tests only
 }
 
 // what may go into a search: a person's name or login as Okta's q takes it (at most 10 words of 40 characters), and an app id

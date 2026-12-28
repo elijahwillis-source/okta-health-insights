@@ -66,6 +66,9 @@ inj type=user.session.start result=FAILURE reason=INVALID_CREDENTIALS user=user0
 inj type=user.session.start result=SUCCESS user=user07@example.com country=US region=Texas city=Austin ip=203.0.113.10 minutesAgo=5
 # a classic password-spray shape for the org-wide sweep: one IP failing against several distinct accounts
 inj type=user.session.start result=FAILURE reason=INVALID_CREDENTIALS user=sprayee@example.com distinct=1 n=5 country=Iran region=Tehran city=Tehran ip=198.51.100.66 minutesAgo=12
+# ... and for the sweep someone who failed so often that they are among the accounts it looks at, whatever the made-up events do
+inj type=user.session.start result=FAILURE reason=INVALID_CREDENTIALS user=stolen@example.com n=60 country=Russia region=Moscow city=Moscow ip=198.51.100.8 minutesAgo=9
+inj type=user.session.start result=SUCCESS user=stolen@example.com country=US region=Texas city=Austin ip=203.0.113.10 minutesAgo=4
 R2=$(curl -s $A -XPOST localhost:8099/api/chat -H 'content-type: application/json' \
   -d '{"messages":[{"role":"user","content":"lookup-user please"}],"summary":{},"windowMs":604800000}')
 check "assistant can search a user live"   "totalAboutThisPerson" "$R2"
@@ -75,6 +78,12 @@ check "...and where the success that followed it came from" "Austin" "$R2"
 SEC=$(curl -s $A "localhost:8099/api/security/suspicious-activity?days=7")
 check "org-wide security sweep finds the password-spray IP" "198.51.100.66" "$SEC"
 check "...naming how many distinct accounts it targeted" "distinctAccountsTargeted" "$SEC"
+check "...and the account that was failed at in Moscow and then got in from Austin" true "$(echo "$SEC" | jq_ 'j.possibleCompromisedAccounts.some(x=>x.user==="stolen@example.com"&&x.patterns[0].failedAttempts===60&&x.patterns[0].succeededFrom.city==="Austin")')"
+check "...from sign-ins only, everything read, every account checked" "done,true,false,0" "$(echo "$SEC" | jq_ '[j.state,j.failuresAndDeniesScanned>0&&j.failuresAndDeniesScanned<400,j.truncatedByLimit,j.accountsNotChecked].join()')"
+check "the page's scan: looking does not start one" none "$(curl -s $A "localhost:8099/api/security/scan?days=90" | jq_ 'j.state')"
+check "...starting one answers at once" running "$(curl -s $A -XPOST localhost:8099/api/security/scan -H 'content-type: application/json' -d '{"days":90}' | jq_ 'j.state')"
+check "...and then looking shows how far it is" "90,true" "$(curl -s $A "localhost:8099/api/security/scan?days=90" | jq_ '[j.searchedDays,/^(running|done)$/.test(j.state)].join()')"
+check "...a scan that was just made is not made again" done "$(curl -s $A -XPOST localhost:8099/api/security/scan -H 'content-type: application/json' -d '{"days":7}' | jq_ 'j.state')"
 R6=$(curl -s $A -XPOST localhost:8099/api/chat -H 'content-type: application/json' \
   -d '{"messages":[{"role":"user","content":"security-sweep please"}],"summary":{},"windowMs":604800000}')
 check "assistant can run the org-wide security sweep" "passwordSprayIndicators" "$R6"

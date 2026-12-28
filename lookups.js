@@ -1,6 +1,6 @@
 "use strict";
 /*
- * The live lookups, asked once: what Okta knows about one person or one app, for the pages, for Iris and for the security sweep.
+ * The live lookups, asked once: what Okta knows about one person or one app, for the pages and for Iris. (The security scan has its own: security-scan.js.)
  *   user(queries, days, { fresh })   okta.searchUser
  *   app(ids, days, { fresh })        okta.searchAppFailures
  * Every question costs part of the few calls a minute Sightline allows itself (the gate in okta.js), so none is asked twice:

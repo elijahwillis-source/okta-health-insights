@@ -61,6 +61,19 @@ if (process.env.MOCK_GEO) {
 events.sort((a, b) => (a.published < b.published ? -1 : 1));
 setInterval(() => events.push(makeEvent(Date.now(), true)), 5000);   // a new event every 5s
 
+// Okta's filter, the part Sightline uses: eq and sw, and, or, brackets. Returns a test for one event, or null when it is not understood
+// (the real one answers 400). Values are compared with their capitals, as the real one does.
+function filterOf(text) {
+  const t = text.match(/"[^"]*"|[()]|[^\s()"]+/g) || []; let i = 0;
+  const values = (e, field) => { const [a, b] = field.split("."); const v = a === "eventType" ? e.eventType : a === "target" ? (e.target || []).map(x => x[b]) : (e[a] || {})[b]; return [].concat(v); };
+  const one = () => { if (t[i] === "(") { i++; const f = or(); if (t[i++] !== ")") throw 0; return f; }
+    const [field, op, value] = t.slice(i, i += 3); if (!/^(eventType|(actor|target)\.(id|alternateId|type)|outcome\.result)$/.test(field) || !/^(eq|sw)$/.test(op) || !/^".*"$/.test(value)) throw 0;
+    const want = value.slice(1, -1); return e => values(e, field).some(v => v != null && (op === "eq" ? v === want : String(v).startsWith(want))); };
+  const and = () => { const fs = [one()]; while (t[i] === "and") { i++; fs.push(one()); } return e => fs.every(f => f(e)); };
+  const or = () => { const fs = [and()]; while (t[i] === "or") { i++; fs.push(and()); } return e => fs.some(f => f(e)); };
+  try { const f = or(); return i === t.length ? f : null; } catch { return null; }
+}
+
 const RL = +process.env.MOCK_RL || 0, rlHits = [], rlStats = { requests: 0, rejected: 0, maxPerMinute: 0 };
 http.createServer((req, res) => {
   const u = new URL(req.url, `http://localhost:${PORT}`);
@@ -94,13 +107,13 @@ http.createServer((req, res) => {
     const after = +u.searchParams.get("after") || 0, limit = Math.min(1000, +u.searchParams.get("limit") || 100);
     let pool = events.filter(e => e.published >= since && (!until || e.published < until));
     if (q.length) pool = pool.filter(e => { const blob = JSON.stringify([e.actor, e.target, e.displayMessage, e.outcome]).toLowerCase(); return q.every(k => blob.includes(k)); });
-    const fl = u.searchParams.get("filter") || "", ID = '(?:target|actor)\\.id eq "[^"]+"', RES = 'outcome\\.result eq "[A-Z]+"';
-    const f = new RegExp(`^(?:${ID}|\\(${ID}(?: or ${ID})*\\) and \\(${RES}(?: or ${RES})*\\))$`).test(fl), about = [...fl.matchAll(/(target|actor)\.id eq "([^"]+)"/g)], results = [...fl.matchAll(/outcome\.result eq "([A-Z]+)"/g)].map(m => m[1]);
-    if (f && results.length && process.env.MOCK_NO_RESULT_FILTER) { res.writeHead(400, { "content-type": "application/json" }); return res.end(JSON.stringify({ errorCode: "E0000031", errorSummary: "Invalid filter" })); }
-    if (f) pool = pool.filter(e => about.some(([, who, id]) => who === "target" ? e.target.some(t => t.id === id) : e.actor && e.actor.id === id) && (!results.length || (e.outcome && results.includes(e.outcome.result))));
+    const fl = u.searchParams.get("filter") || "";
+    const f = fl ? filterOf(fl) : () => true;
+    if (!f || (/outcome\.result/.test(fl) && process.env.MOCK_NO_RESULT_FILTER)) { res.writeHead(400, { "content-type": "application/json" }); return res.end(JSON.stringify({ errorCode: "E0000031", errorSummary: "Invalid filter" })); }
+    pool = pool.filter(f);
     if (desc) pool = pool.slice().reverse();
     const page = pool.slice(after, after + limit);
-    const next = `http://localhost:${PORT}/api/v1/logs?since=${encodeURIComponent(since)}${until ? "&until=" + encodeURIComponent(until) : ""}${q.length ? "&q=" + encodeURIComponent(q.join(" ")) : ""}${desc ? "&sortOrder=DESCENDING" : ""}&limit=${limit}&after=${after + page.length}`;
+    const next = `http://localhost:${PORT}/api/v1/logs?since=${encodeURIComponent(since)}${until ? "&until=" + encodeURIComponent(until) : ""}${q.length ? "&q=" + encodeURIComponent(q.join(" ")) : ""}${fl ? "&filter=" + encodeURIComponent(fl) : ""}${desc ? "&sortOrder=DESCENDING" : ""}&limit=${limit}&after=${after + page.length}`;
     // like the real API: polling queries always get a next link; bounded queries lose it at the end
     if ((until || desc) && after + page.length >= pool.length) return json(page, rlHeaders);
     return json(page, { link: `<${next}>; rel="next"`, ...rlHeaders });

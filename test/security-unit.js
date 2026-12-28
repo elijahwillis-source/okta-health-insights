@@ -65,24 +65,64 @@ const newestFirst = list => list.slice().sort((a, b) => (a.published < b.publish
   console.log("\n--- the org-wide sweep: possible compromised accounts ---");
   { const asked = [];
     const failures = [ev({ user: "Jordan@Example.com", ip: "198.51.100.140" }), ev({ user: "jordan@example.com", ip: "198.51.100.140" }), ev({ user: "sam@example.com" })];
-    const lookupUser = async (user, days) => { asked.push(user + "/" + days);
+    const lookupUser = async user => { asked.push(user);
       if (user !== "jordan@example.com") return { events: [] };
-      return { events: newestFirst([ev({ ago: 20, city: "Frankfurt", ip: "198.51.100.140" }), ev({ ago: 10, result: "SUCCESS", city: "Singapore", ip: "198.51.100.23" })]) }; };
+      return { events: [ev({ ago: 20, city: "Frankfurt", ip: "198.51.100.140" }), ev({ ago: 10, result: "SUCCESS", city: "Singapore", ip: "198.51.100.23" })] }; };
     const r = await sweep(failures, { lookupUser, days: 30 });
-    ok("the most-failed accounts are looked up, lower-cased, with the window in days", asked.length === 2 && asked.includes("jordan@example.com/30") && asked.includes("sam@example.com/30"), asked.join(","));
+    ok("the most-failed accounts are looked up, lower-cased", asked.length === 2 && asked.includes("jordan@example.com") && asked.includes("sam@example.com"), asked.join(","));
     ok("only accounts with a pattern are reported", r.possibleCompromisedAccounts.length === 1 && r.possibleCompromisedAccounts[0].user === "jordan@example.com" && r.possibleCompromisedAccounts[0].patterns[0].succeededFrom.city === "Singapore"); }
   { const failures = []; for (let i = 0; i < 20; i++) for (let k = 0; k <= i; k++) failures.push(ev({ user: "u" + i + "@example.com" }));
     const asked = [];
     await sweep(failures, { lookupUser: async u => { asked.push(u); return { events: [] }; }, days: 7 });
     ok("only the " + DEFAULTS.maxUsersToCheck + " most-failed accounts are looked up (the Okta budget)", asked.length === DEFAULTS.maxUsersToCheck && asked.includes("u19@example.com") && !asked.includes("u0@example.com")); }
-  { const lookupUser = async u => { if (u === "bad@example.com") throw new Error("429"); return { events: newestFirst([ev({ ago: 20, ip: "1.1.1.1" }), ev({ ago: 10, result: "SUCCESS", ip: "2.2.2.2", city: "Lagos" })]) }; };
+  { const lookupUser = async u => { if (u === "bad@example.com") throw new Error("429"); return { events: [ev({ ago: 20, ip: "1.1.1.1" }), ev({ ago: 10, result: "SUCCESS", ip: "2.2.2.2", city: "Lagos" })] }; };
     const r = await sweep([ev({ user: "bad@example.com" }), ev({ user: "ok@example.com" })], { lookupUser, days: 30 });
-    ok("a lookup that fails is skipped; the sweep still answers for the others", r.possibleCompromisedAccounts.length === 1 && r.possibleCompromisedAccounts[0].user === "ok@example.com"); }
+    ok("a lookup that fails is skipped; the sweep still answers for the others", r.possibleCompromisedAccounts.length === 1 && r.possibleCompromisedAccounts[0].user === "ok@example.com");
+    ok("... and it is counted: an account nobody could check is not the same as an account that is fine", r.accountsToCheck === 2 && r.accountsNotChecked === 1);
+    // one with more sign-ins than may be read: a new failure every minute, so nothing can be skipped, and always more to come
+    let n = 0; const endless = async (user, since) => { n++; const from = Date.parse(since); return { more: true, events: Array.from({ length: 5 }, (_, i) => ({ ...ev({ user, ip: user === "found@example.com" && n > 2 && i === 4 ? "2.2.2.2" : "1.1.1.1", result: n > 2 && i === 4 && user === "found@example.com" ? "SUCCESS" : "FAILURE" }), published: new Date(from + (i + 1) * 1000).toISOString() })) }; };
+    const b = await sweep([ev({ user: "busy@example.com", ago: 500 })], { days: 30, lookupUser: endless }); ok("... nor is one with more sign-ins than may be read: it stops after " + DEFAULTS.maxQuestionsPerUser + " questions and says so", n === DEFAULTS.maxQuestionsPerUser && b.accountsNotChecked === 1 && b.accountsChecked === 1, n);
+    n = 0; const c = await sweep([ev({ user: "found@example.com", ago: 500 })], { days: 30, lookupUser: endless }); ok("... unless something was found in them", c.accountsNotChecked === 0 && c.possibleCompromisedAccounts.length === 1); }
+  { // only what can change the answer is asked for: from someone's first failure, and past a run that has ended, from the next failure
+    const at = (ago, more = 0) => new Date(NOW - ago * 60000 + more).toISOString(), asked = [], fails = [900, 890, 300].map(ago => ev({ user: "a@example.com", ago }));
+    const quietDays = Array.from({ length: 50 }, (_, i) => ev({ user: "a@example.com", ago: 880 - i * 10, result: "SUCCESS" })), all = [...fails, ...quietDays, ev({ user: "a@example.com", ago: 2000, result: "SUCCESS" })].sort((a, b) => a.published < b.published ? -1 : 1);
+    const pages = size => async (user, since) => { asked.push(since); const list = all.filter(e => e.published >= since); return { events: list.slice(0, size), more: list.length > size }; };
+    await sweep(fails, { days: 30, lookupUser: pages(10) });
+    ok("an account is read from just before its first failure; once a run has ended, what follows is skipped up to the next failure", asked.join() === [at(900, -1000), at(300, -1000)].join(), asked);
+    asked.length = 0; await sweep([ev({ user: "a@example.com", ago: 5 }), ev({ user: "b@example.com", ago: 700, target: [{ type: "User", alternateId: "A@example.com" }] })], { days: 30, lookupUser: async (u, since) => { if (u[0] === "a") asked.push(since); return { events: [], more: false }; } });
+    ok("... also when that failure names someone else first", asked.join() === at(700, -1000), asked);
+  }
+  { // the same answer as reading everything about a person: 300 made-up companies, read whole and read in small bites with everything skipped that can be
+    let seed = 7; const rnd = n => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) % n; }, places = [["203.0.113.1", "Austin"], ["198.51.100.2", "Lagos"], ["192.0.2.3", "Oslo"], [null, null]], differ = []; let found = 0, questions = 0, whole = 0;
+    for (let run = 0; run < 300; run++) {
+      const rare = 1 + rnd(12), all = Array.from({ length: 60 + rnd(200) }, () => { const [ip, city] = places[rnd(4)], type = ["user.session.start", "user.authentication.sso", "user.authentication.auth_via_mfa", "application.provision.user.push", "user.account.update_profile"][rnd(5)];
+        return ev({ ago: rnd(run % 3 ? 40000 : 90), user: "p" + rnd(4) + "@example.com", type, ip, city, country: ip && "X", result: rnd(rare) ? ["SUCCESS", "SUCCESS", "SUCCESS", "ALLOW", "CHALLENGE"][rnd(5)] : ["FAILURE", "DENY"][rnd(2)] }); }).sort((a, b) => a.published < b.published ? -1 : 1);      // every third company does it all within 90 minutes, so many events share a moment
+      const about = u => all.filter(e => e.actor.alternateId === u), signIn = e => /^user\.(session|authentication)\./.test(e.eventType), bad = newestFirst(all.filter(e => signIn(e) && /FAILURE|DENY/.test(e.outcome.result))), size = 12 + rnd(12);
+      const opts = { days: 30, maxQuestionsPerUser: 999 }, b4 = {}; for (const u of [0, 1, 2, 3].map(i => "p" + i + "@example.com")) { const p = successAfterFailures(about(u).slice().reverse()).slice(0, 3); if (p.length) b4[u] = p; }
+      const now = await sweep(bad, { ...opts, lookupUser: async (u, since) => { const list = about(u).filter(e => signIn(e) && e.published >= since); questions++; return { events: list.slice(0, size), more: list.length > size }; } });
+      whole += [0, 1, 2, 3].reduce((n, i) => n + Math.ceil(about("p" + i + "@example.com").filter(signIn).length / size), 0); const got = Object.fromEntries(now.possibleCompromisedAccounts.map(c => [c.user, c.patterns])), sorted = o => JSON.stringify(Object.entries(o).sort());
+      found += Object.keys(b4).length; if (sorted(b4) !== sorted(got)) differ.push(run);
+    }
+    ok("skipping finds exactly what reading everything finds (300 made-up companies)", found > 300 && !differ.length, found + " found, different in " + differ.length + ": " + differ.slice(0, 5)); ok("... with fewer questions", questions < whole * .9, questions + " instead of " + whole); }
+  { // a longer look back must not hide what happened yesterday: accounts that failed a lot weeks ago do not take every place
+    const day = 1440, old = Array.from({ length: 20 }, (_, i) => Array.from({ length: 100 + i }, () => ev({ user: "old" + i + "@example.com", ago: 20 * day }))).flat(), lately = Array.from({ length: 6 }, (_, i) => Array.from({ length: 5 + i }, () => ev({ user: "new" + i + "@example.com", ago: day }))).flat(), asked = [];
+    await sweep([...lately, ...old], { days: 30, lookupUser: async u => { asked.push(u.split("@")[0]); return { events: [], more: false }; } });
+    ok("who failed most in the last three days is looked at too, next to who failed most in all", asked.length === DEFAULTS.maxUsersToCheck && lately.every(e => asked.includes(e.actor.alternateId.split("@")[0])) && ["old19", "old18", "old17"].every(u => asked.includes(u)) && asked[0] === "old19", asked.join()); }
+  { // accounts are finished one after the other, a few at a time: when the questions for this minute are used up, most of them are done instead of half of each
+    const failures = []; for (let i = 0; i < 15; i++) for (let k = 0; k < 30 - i; k++) failures.push(ev({ user: "u" + i + "@example.com", ago: 1000 + k })); const order = []; let busy = 0, most = 0;
+    await sweep(failures, { days: 30, lookupUser: async u => { busy++; most = Math.max(most, busy); await new Promise(r => setImmediate(r)); busy--; order.push(u); const n = order.filter(x => x === u).length; return { more: n === 1, events: [ev({ user: u, ago: 900 - n })] }; } });
+    ok("a few accounts at a time, the most-failed first", most === DEFAULTS.atOnce && new Set(order.slice(0, 2 * DEFAULTS.atOnce)).size === DEFAULTS.atOnce && order[0] === "u0@example.com" && order.length === 30, most + " " + order.slice(0, 14).join()); }
+  { // what is found is passed on at once, in the same order as at the end
+    const seen = [], gates = {}, lookupUser = u => new Promise(r => { gates[u] = r; }), hit = [ev({ ago: 20, ip: "1.1.1.1" }), ev({ ago: 10, result: "SUCCESS", ip: "2.2.2.2", city: "Lagos" })], tick = () => new Promise(r => setImmediate(r));
+    const p = sweep([ev({ user: "a@example.com" }), ev({ user: "a@example.com" }), ev({ user: "b@example.com" }), ev({ user: "c@example.com", ip: null })], { lookupUser, days: 7, onProgress: x => seen.push(x.accountsChecked + "/" + x.accountsToCheck + ":" + x.possibleCompromisedAccounts.map(c => c.user[0]).join("")) });
+    await tick(); gates["b@example.com"]({ events: hit }); await tick(); gates["a@example.com"]({ events: hit }); await tick(); gates["c@example.com"]({ events: [] }); const r = await p;
+    ok("the sweep tells how far it is after every account, with what it found so far", seen.join(" ") === "0/3: 1/3:b 2/3:ab 3/3:ab", seen.join(" "));
+    ok("... and ends with the same list", r.accountsChecked === 3 && r.accountsNotChecked === 0 && r.possibleCompromisedAccounts.map(c => c.user).join() === "a@example.com,b@example.com"); }
   { const run = []; for (let k = 0; k < 5; k++) run.push(ev({ ago: 100 - k * 10, ip: "1.1.1.1", city: "A" }), ev({ ago: 95 - k * 10, result: "SUCCESS", ip: "2.2.2." + k, city: "B" + k }));
-    const r = await sweep([ev({ user: "x@example.com" })], { lookupUser: async () => ({ events: newestFirst(run) }), days: 30 });
+    const r = await sweep([ev({ user: "x@example.com" })], { lookupUser: async () => ({ events: run }), days: 30 });
     ok("at most " + DEFAULTS.maxPatternsPerUser + " patterns per account", r.possibleCompromisedAccounts[0].patterns.length === DEFAULTS.maxPatternsPerUser); }
   ok("events that are not sign-ins never count toward either pattern", JSON.stringify(await sweep(sprayFrom("203.0.113.77", 6).map(e => Object.assign(e, { eventType: "application.provision.user.push" })), { lookupUser: async () => { throw new Error("should not be asked"); }, days: 30 })) ===
-    JSON.stringify({ passwordSprayIndicators: [], possibleCompromisedAccounts: [] }));
+    JSON.stringify({ passwordSprayIndicators: [], possibleCompromisedAccounts: [], accountsToCheck: 0, accountsChecked: 0, accountsNotChecked: 0 }));
   ok("the sweep needs a lookupUser function", await sweep([], {}).then(() => false, () => true));
 
   console.log("\n--- one copy of the event helpers ---");

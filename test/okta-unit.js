@@ -106,8 +106,8 @@ const noSleep = async () => {};
   { const r = await world(3, w => { live(w); history(w); (async () => { await w.sleep(61000); for (let i = 0; i < 12; i++) w.go("ask"); })(); }), alone = await world(3, w => { live(w); history(w); });
     ok("more clicks than there is room for: they go before the history, which waits", r.waits.ask.length === 12 && r.max("ask") <= 60 && r.waits.bg.length < alone.waits.bg.length, JSON.stringify([r.waits.ask, r.waits.bg.length, alone.waits.bg.length])); }
   { const f = fakeOkta(() => ({ status: 200, body: [] })), o = createOkta(base, { fetch: f.fetch }), full = () => { const now = Date.now(); o._pacing.rl.sent = Array.from({ length: 26 }, (_, i) => now - 10000 + i); };
-    const held = []; for (const [n, p] of [["person", () => o.searchUser(["ann"], 7)], ["app", () => o.searchAppFailures(["0oaAPP00001"], 7)], ["sweep", () => o.searchFailures(7)]]) { full(); held.push(n + " " + await pending(p())); }
-    full(); const it = o.readRange({ since: "x" })[Symbol.asyncIterator](); held.push("live " + await pending(it.next())); ok("a person, an app and the security sweep are questions; the live poll is not", held.join() === "person waiting,app waiting,sweep waiting,live done", held.join()); o._pacing.rl.sent = []; }
+    const held = []; for (const [n, p] of [["person", () => o.searchUser(["ann"], 7)], ["app", () => o.searchAppFailures(["0oaAPP00001"], 7)], ["sweep", () => o.searchSignInFailures(7)], ["one account in the sweep", () => o.searchSignIns("ann", { since: "x", until: "y" })]]) { full(); held.push(n + " " + await pending(p())); }
+    full(); const it = o.readRange({ since: "x" })[Symbol.asyncIterator](); held.push("live " + await pending(it.next())); ok("a person, an app and the security sweep are questions; the live poll is not", held.join() === "person waiting,app waiting,sweep waiting,one account in the sweep waiting,live done", held.join()); o._pacing.rl.sent = []; }
 
   console.log("\n--- reading the System Log: the live poll and history ---");
   const raw = (id, mins, result = "SUCCESS", o = {}) => Object.assign({ uuid: id, published: new Date(Date.parse("2026-12-20T12:00:00Z") + mins * 60000).toISOString(), eventType: "user.session.start",
@@ -165,12 +165,22 @@ const noSleep = async () => {};
   { const f = fakeOkta(() => ({ status: 500, body: { errorSummary: "boom" } }));
     const err = await createOkta(base, { fetch: f.fetch }).searchAppFailures(["0oaAPP00001"], 30).then(() => null, e => e.message);
     ok("... but any other error is passed on, not hidden by the fallback", /^Okta 500/.test(err || "")); }
-  { const filters = [];
-    const f = fakeOkta(url => { filters.push(qp(url).get("filter")); return { status: 200, body: [raw("same", 1, "FAILURE"), raw(undefined, 2, "FAILURE")] }; });
-    const r = await createOkta(base, { fetch: f.fetch }).searchFailures(30);
-    ok("searchFailures asks for every FAILURE, then every DENY, in the window", filters.join("|") === 'outcome.result eq "FAILURE"|outcome.result eq "DENY"' && r.days === 30 &&
-      Math.abs(Date.parse(r.since) - (Date.now() - 30 * 864e5)) < 5000);
-    ok("... and keeps every event it gets, as Okta sent them (no de-duplication: the sweep counts them)", r.events.length === 4 && r.truncated === false); }
+  // the security scan: sign-ins only, so it does not read the whole log to find a few of them
+  const SIGNINS = '(eventType sw "user.session." or eventType sw "user.authentication.")';
+  { const asked = [], f = fakeOkta(url => { asked.push(qp(url)); return { status: 200, body: [raw("a", 1, "FAILURE"), raw("b", 2, "DENY")] }; });
+    const r = await createOkta(base, { fetch: f.fetch }).searchSignInFailures(30);
+    ok("the scan asks one question for the failed and the blocked sign-ins, and for nothing else", asked.length === 1 && asked[0].get("filter") === SIGNINS + ' and (outcome.result eq "FAILURE" or outcome.result eq "DENY")' && asked[0].get("sortOrder") === "DESCENDING", asked.map(String));
+    ok("... over the whole window, newest first", r.days === 30 && Math.abs(Date.parse(r.since) - (Date.now() - 30 * 864e5)) < 5000 && r.events.length === 2 && r.truncated === false); }
+  { const pages = n => fakeOkta(url => { const at = +(qp(url).get("after") || 0); return { status: 200, body: Array.from({ length: 100 }, (_, i) => raw("p" + at + "-" + i, at * 100 + i, "FAILURE")), headers: at + 1 < n ? { link: `<${ORG}/api/v1/logs?after=${at + 1}>; rel="next"` } : {} }; });
+    const seen = [], r = await createOkta({ ...base, rpm: 600, lookupMaxPages: 10, lookupMaxEvents: 100 }, { fetch: pages(4).fetch }).searchSignInFailures(30, { onPage: x => seen.push(x.events.length) });
+    ok("the scan is not stopped by the limit for what goes to the page: only the number of questions counts", r.events.length === 400 && r.truncated === false, r.events.length + " " + r.truncated);
+    ok("... and it tells after every page what it has so far", seen.join() === "100,200,300,400", seen.join());
+    const cut = await createOkta({ ...base, rpm: 600, lookupMaxPages: 3, lookupMaxEvents: 100 }, { fetch: pages(9).fetch }).searchSignInFailures(30);
+    ok("... and says so when it had to stop", cut.truncated === true && cut.events.length === 300); }
+  { const asked = [], f = fakeOkta(url => { asked.push(qp(url)); return { status: 200, body: [raw("a", 1, "SUCCESS")], headers: asked.length === 1 ? { link: `<${ORG}/api/v1/logs?after=2>; rel="next"` } : {} }; }), o = createOkta(base, { fetch: f.fetch });
+    const r = await o.searchSignIns("ann@example.com", { since: "2026-12-10T08:00:00.000Z", until: "2026-12-20T08:00:00.000Z" }), q = asked[0], r2 = await o.searchSignIns("ann", { since: "x", until: "y" });
+    ok("one person's sign-ins: found by name as Okta's search does it (capitals do not matter), sign-ins only, between two moments, oldest first", q.get("q") === "ann@example.com" && q.get("filter") === SIGNINS && q.get("since") === "2026-12-10T08:00:00.000Z" && q.get("until") === "2026-12-20T08:00:00.000Z" && q.get("sortOrder") === "ASCENDING", asked.map(String));
+    ok("... one question at a time, and whether there is more: who asks decides from when to go on", asked.length === 2 && r.events.length === 1 && r.more === true && r2.more === false); }
 
   console.log("\n--- the app list ---");
   { const f = fakeOkta(url => qp(url).get("after") ? { status: 200, body: [{ id: "0oa3", label: "Workday", status: "INACTIVE" }] }

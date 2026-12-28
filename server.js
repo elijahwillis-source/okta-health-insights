@@ -252,32 +252,9 @@ async function refreshApps() {
 const lookups = require("./lookups.js").createLookups(okta);
 
 /* ------------------------------------------------- org-wide suspicious activity (a security sweep, not one person) */
-// security.successAfterFailures catches "failed, then succeeded from somewhere new" for ONE named person. This is
-// the org-wide version: one pass over every FAILURE/DENY in the window (never every event -- that would be the
-// whole log), read two ways:
-//   - grouped by IP, to catch password spraying: one IP failing sign-in against many distinct accounts
-//   - grouped by account, to find which accounts are worth the deeper (failures+successes) lookup that can
-//     actually tell whether a failure run was followed by a success somewhere else
-// Bounded on purpose: never returns raw per-event detail for the whole org, only a short ranked summary, and the
-// deeper per-account lookup only runs for the most-failed accounts (maxUsersToCheck), not everyone who ever failed once.
-const orgSearchCache = new Map();   // this pull is expensive (org-wide, up to 90 days), so a repeat search within 5 minutes reuses it
-async function suspiciousActivitySearch(days) {
-  days = Math.min(90, Math.max(1, +days || 30));
-  const key = "org|" + days, hit = orgSearchCache.get(key);
-  let r;
-  if (hit && Date.now() - hit.at < 300000) r = hit.data;
-  else {
-    try { r = await okta.searchFailures(days); } catch (err) { const e = new Error("Okta lookup failed: " + String(err.message || err).slice(0, 200)); e.status = 502; throw e; }
-    orgSearchCache.set(key, { at: Date.now(), data: r }); if (orgSearchCache.size > 10) orgSearchCache.delete(orgSearchCache.keys().next().value);
-  }
-  // only the most-failed accounts get the deeper per-person lookup (security.DEFAULTS.maxUsersToCheck); each one goes through the Okta gate
-  const { passwordSprayIndicators, possibleCompromisedAccounts } = await security.sweep(r.events, { days, lookupUser: (user, d) => lookups.user([user], d) });
-  return {
-    searchedDays: days, failuresAndDeniesScanned: r.events.length, truncatedByLimit: r.truncated,
-    passwordSprayIndicators, possibleCompromisedAccounts,
-    note: (!passwordSprayIndicators.length && !possibleCompromisedAccounts.length) ? "Nothing matching either pattern in this window. This only catches these two specific shapes, not every kind of attack." : undefined
-  };
-}
+// The org-wide security scan (security-scan.js): the Overview page's "Security signals" card and Iris use this one. It costs many Okta
+// calls (each through the gate in okta.js), so it only ever starts when somebody asks for it.
+const scans = require("./security-scan.js").createScans({ failures: (days, onPage) => okta.searchSignInFailures(days, { onPage }), lookupUser: (user, since, until) => okta.searchSignIns(user, { since, until }) });
 // Remember the last time each app was seen. Keyed by app id so renames, stray whitespace and duplicate
 // names cannot split one app in two, and kept apart from the capped event buffer so old-but-in-window
 // activity is never forgotten when MAX_EVENTS trims the oldest events.
@@ -295,7 +272,7 @@ function noteApp(e) {
 /* -------------------------------------------------------------------- iris */
 // Her instructions, her tools and the loop that talks to Claude live in iris.js (tested in test/iris-unit.js). This is all she can reach.
 const { createIris, createTools, createClaude } = require("./iris.js");
-const irisTools = createTools({ events: () => state.events, apps: () => state.apps, appsSeen: () => state.appSeen.values(), searchUser: lookups.user, searchApp: lookups.app, sweep: suspiciousActivitySearch,
+const irisTools = createTools({ events: () => state.events, apps: () => state.apps, appsSeen: () => state.appSeen.values(), searchUser: lookups.user, searchApp: lookups.app, sweep: days => scans.run(days),
   googleEvents: () => google.events({}), approvals: () => policy.approvals(), supOf, osctrl, onDeviceCheck: recordDeviceCheck });
 // Every live check of a Mac is written down, by whoever asked and whichever way: the answer shows which programs someone has open
 function recordDeviceCheck({ actor, device, check, by }) { audit.write({ cat: "device", action: "device.check", actor, ip: actor && actor.ip, ua: actor && actor.ua, target: device, detail: "Looked at: " + check + (by ? ", through " + by : "") }); }
@@ -520,13 +497,14 @@ const server = http.createServer(async (req, res) => {
       return send(req, res, 200, await lookups.app(ids, days, { fresh: url.searchParams.has("fresh") }));
     }
 
-    // a security sweep across the whole org, not one person: password-spray IPs, and accounts whose failures were
-    // followed by a success somewhere new. Bounded and cached (suspiciousActivitySearch) -- this is the most
-    // expensive live lookup in the app, hence its own tighter rate limit.
-    if (req.method === "GET" && url.pathname === "/api/security/suspicious-activity") {
+    // the security scan across the whole org: password-spray addresses, and accounts whose failures were followed by a success somewhere new.
+    // It is the most expensive live lookup in the app, hence its own tighter limit on starting one. The page starts it (POST) and then asks how
+    // far it is (GET, which costs Okta nothing); /suspicious-activity waits for the whole answer.
+    if (url.pathname === "/api/security/scan" && req.method === "GET") return send(req, res, 200, scans.look(url.searchParams.get("days")));
+    if ((url.pathname === "/api/security/scan" && req.method === "POST") || (url.pathname === "/api/security/suspicious-activity" && req.method === "GET")) {
       if (!securityRateOk(rateKeyOf(req))) return send(req, res, 429, { error: "Too many security sweeps — try again in a minute." });
-      const days = Math.min(90, Math.max(1, Math.floor(+url.searchParams.get("days")) || 30));
-      try { return send(req, res, 200, await suspiciousActivitySearch(days)); }
+      if (req.method === "POST") { const b = await readBody(req); return send(req, res, 200, scans.start(b.days, { fresh: b.fresh === true })); }
+      try { return send(req, res, 200, await scans.run(url.searchParams.get("days"))); }
       catch (err) { return send(req, res, 502, { error: String(err.message || err).slice(0, 200) }); }
     }
 
