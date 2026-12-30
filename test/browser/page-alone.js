@@ -27,7 +27,11 @@ async function open({ world = {}, view = "overview", width = 1440, height = 900,
     window.fetch = (...a) => count(real(...a).then(r => { const json = r.json.bind(r); r.json = () => count(json()); return r; })); window.__waiting = () => n; });
   page.setDefaultTimeout(5000); page.on("pageerror", e => errors.push(e.message)); await page.clock.setFixedTime(NOW);
   if (process.env.SLOW) await (await ctx.newCDPSession(page)).send("Emulation.setCPUThrottlingRate", { rate: +process.env.SLOW });      // SLOW=8: as if the computer were 8 times slower
+  // a change of the shared rules: w.save(path, how, body) says what the server does with it ({ fail, status } refuses it)
+  const policyNow = () => ({ suppressions: w.suppressions, approvals: w.approvals, alertRules: null, geoRules: [], meta: Object.assign({ version: 1, persistent: true, canEdit: true, actor: { name: "unknown" }, roleBased: false, slackRules: !!(w.slackRules && w.slackRules.configured) }, w.meta) });
   const answers = {
+    "/api/slack-apps": () => w.slackRules || { configured: false }, "/api/slack-apps/check": (u, how, body) => w.checkApp(body),
+    "/api/policy/slack-rules": (u, how, body) => { const no = w.save(how, body, u); return no || policyNow(); },
     "/api/me": () => Object.assign({ authenticated: true, name: "Open access", email: "", role: "owner", via: "open", roleBased: false, assistantRole: "user" }, w.me),
     "/api/status": () => ({ live: true, org: "example", assistant: w.assistant, serverTime: NOW, eventCount: w.events.length, appCount: 0, lastPollOk: new Date(NOW).toISOString(), lastError: null, catchingUp: false, lookbackDays: 7, catchUp: { headCaughtUp: true, historyDone: true, pct: 100 }, lookup: true, appLookup: true,
       google: { configured: w.google.length > 0, admin: "admin@example.com", events: w.google.length, lookbackDays: 30, newest: NOW, seq: w.google.length, epoch: 1 }, osctrl: { configured: w.devices.length > 0 }, slack: { configured: !!w.slack } }),
@@ -35,7 +39,7 @@ async function open({ world = {}, view = "overview", width = 1440, height = 900,
     "/api/apps": () => ({ apps: w.apps.map(a => a.label), items: w.apps }),
     // one person, one app: w.user(what was asked, days) and w.app(ids, days) give { events } or { fail: "why" }, or a promise of it (Okta takes its time)
     "/api/user-events": u => w.user(u.searchParams.getAll("q"), +u.searchParams.get("days")), "/api/app-events": u => w.app(u.searchParams.getAll("id"), +u.searchParams.get("days")), "/api/alerts/feed": () => ({ serverTime: NOW, alerts: w.alerts }), "/api/slack": () => w.slack || { configured: false },
-    "/api/policy": () => ({ suppressions: w.suppressions, approvals: w.approvals, alertRules: null, geoRules: [], meta: { version: 1, persistent: true, canEdit: true, actor: { name: "unknown" }, roleBased: false } }),
+    "/api/policy": () => policyNow(),
     "/api/google/events": () => ({ events: w.google, total: w.google.length, seq: w.google.length, epoch: 1, serverTime: NOW }),
     // the security scan: w.scan(how, body, days) gives how far it is, as the server says it; without it the scan is done at once and found w.spray and w.compromised
     "/api/security/scan": (u, how, body) => w.scan ? w.scan(how, body, +u.searchParams.get("days")) : scanned({ passwordSprayIndicators: w.spray, possibleCompromisedAccounts: w.compromised }),
@@ -55,7 +59,7 @@ async function open({ world = {}, view = "overview", width = 1440, height = 900,
       if (dv) { const q = decodeURIComponent(dv[1]), a = oneDevice(q); await hold(w.deviceWait(q)); return route.fulfill(a).catch(() => {}); }
       if (p === "/api/explain-error") return route.fulfill({ json: { text: await hold(w.explain(body)), cached: false } }).catch(() => {});
       if (p === "/api/chat") return route.fulfill({ json: { text: "Iris answers." } });
-      const j = answers[p] ? await hold(answers[p](u, route.request().method(), body)) : null; if (j && j.fail) return route.fulfill({ status: 502, json: { error: j.fail } }).catch(() => {}); return route.fulfill(j ? { json: j } : { status: answers[p] ? 502 : 404, json: { error: answers[p] ? "osctrl lookup failed: osctrl did not answer within 20 seconds." : "not found" } });
+      const j = answers[p] ? await hold(answers[p](u, route.request().method(), body)) : null; if (j && j.fail) return route.fulfill({ status: j.status || 502, json: { error: j.fail } }).catch(() => {}); return route.fulfill(j ? { json: j } : { status: answers[p] ? 502 : 404, json: { error: answers[p] ? "osctrl lookup failed: osctrl did not answer within 20 seconds." : "not found" } });
     }
     const f = path.join(PUB, p === "/" ? "index.html" : decodeURIComponent(p));
     if (!f.startsWith(PUB + path.sep) || !fs.existsSync(f)) return route.fulfill({ status: 404, body: "" });

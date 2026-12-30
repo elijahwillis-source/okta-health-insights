@@ -130,7 +130,7 @@ const VERDICTS = {
   change: { light: "yellow", title: "Needs changes first", say: "It can probably pass once the points below are fixed." },
   ask:    { light: "yellow", title: "Ask Security", say: "Not everything could be checked against the rules, so this one needs a person." },
   other:  { light: "red",    title: "Not like this: find another way", say: "It asks for something Security normally refuses." },
-  no:     { light: "red",    title: "Won\u2019t pass", say: "What it is for is on Security\u2019s list of things that are never allowed." }
+  no:     { light: "red",    title: "Won\u2019t pass", say: "Its use is on Security\u2019s list of things that are never allowed." }
 };
 const plain = s => String(s).toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 function decide({ scopes, never, review }) {
