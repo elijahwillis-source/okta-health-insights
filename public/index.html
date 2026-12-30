@@ -1094,13 +1094,14 @@ async function scanSecurity(fresh){
 }
 // What the card shows: what this scan found and, until it is done, what the last one for the same days found (so Scan again does not empty the list).
 const secOld=()=>{ const j=S.sec.job, b=S.sec.before; return j&&b&&j.state!=="done"&&b.searchedDays===j.searchedDays? b : null; };
-const secShown=(list,key)=>{ const now=S.sec.job? S.sec.job[list] : [], old=(secOld()||{})[list]||[]; return old.map(x=>now.find(y=>y[key]===x[key])||x).concat(now.filter(x=>!old.some(y=>y[key]===x[key]))); };
+const secNotYet=x=>x.signedIn===null&&!x.notChecked;      // an address whose sign-ins were not looked at yet: until then, what the last scan knew about it stays
+const secShown=(list,key)=>{ const now=S.sec.job? S.sec.job[list] : [], old=(secOld()||{})[list]||[]; return old.map(x=>now.find(y=>y[key]===x[key]&&!secNotYet(y))||x).concat(now.filter(x=>!old.some(y=>y[key]===x[key]))); };
 function secSays(j){
   const n=j.failuresAndDeniesScanned, day=t=>new Date(t).toLocaleDateString([],{month:"short",day:"numeric"});
   if(j.state==="failed") return '<span class="gwarn" style="padding:4px 8px">'+esc(j.error)+'</span>';
-  if(j.state==="running") return j.step==="accounts"? "Checking accounts: "+j.accountsChecked+" of "+j.accountsToCheck : "Reading failed sign-ins…"+(n? " "+fmtN(n)+" so far, back to "+esc(day(j.reachesBackTo)) : "");
-  const sure=j.accountsToCheck-j.accountsNotChecked;
-  return fmtN(n)+" failed or blocked sign-in"+(n===1?"":"s")+(j.truncatedByLimit? " read" : " in "+j.searchedDays+" days")+", "+(j.accountsNotChecked? sure+" of "+j.accountsToCheck : sure)+" account"+(j.accountsToCheck===1?"":"s")+" checked. Scanned at "+esc(new Date(j.finishedAt).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}))+".";
+  const ips=j.addressesToCheck||0, some=(all,not,one,many)=>(not? (all-not)+" of "+all : all)+" "+(all===1? one : many);
+  if(j.state==="running") return j.step==="accounts"? "Checking "+(ips? "addresses and " : "")+"accounts: "+(j.accountsChecked+(j.addressesChecked||0))+" of "+(j.accountsToCheck+ips) : "Reading failed sign-ins…"+(n? " "+fmtN(n)+" so far, back to "+esc(day(j.reachesBackTo)) : "");
+  return fmtN(n)+" failed or blocked sign-in"+(n===1?"":"s")+(j.truncatedByLimit? " read" : " in "+j.searchedDays+" days")+", "+(ips? some(ips,j.addressesNotChecked,"address","addresses")+" and " : "")+some(j.accountsToCheck,j.accountsNotChecked,"account","accounts")+" checked. Scanned at "+esc(new Date(j.finishedAt).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}))+".";
 }
 // The picker and the button stay where they are; only what changed around them is redrawn, so an open list or the focus is never lost while a scan runs.
 function renderSecuritySignals(){
@@ -1109,35 +1110,51 @@ function renderSecuritySignals(){
   drawer.refresh("spray"); drawer.refresh("compromise");
   put($("#secSay"),j? secSays(j) : " "); btn.className=j?"ghost":"primary"; btn.textContent=busy? "Scanning…" : j? "Scan again" : "Run a live security sweep"; if(busy) btn.setAttribute("aria-disabled","true"); else btn.removeAttribute("aria-disabled");
   if(!j){ put(el," "); return; }
-  const spray=secShown("passwordSprayIndicators","ip"), comp=secShown("possibleCompromisedAccounts","user"), any=spray.length||comp.length;
-  const sprayRows=spray.map(s=>'<tr '+rowAttrs("spray",s.ip)+'><td><span class="uchev" aria-hidden="true"></span>'+esc(s.ip)+'</td><td>'+esc([s.city,s.country].filter(Boolean).join(", ")||"—")+'</td><td><span class="rk high">'+s.distinctAccountsTargeted+' accounts</span></td><td>'+fmtN(s.totalFailures)+' failures</td></tr>').join("");
+  const sprays=secShown("passwordSprayIndicators","ip"), comps=secShown("possibleCompromisedAccounts","user"), any=sprays.length||comps.length;
+  const spray=sprays.filter(s=>!s.probablyOurs), comp=comps.filter(c=>!c.probablyHarmless), ours=sprays.filter(s=>s.probablyOurs), usual=comps.filter(c=>c.probablyHarmless), fine=ours.length+usual.length;
+  const sprayRows=spray.map(s=>'<tr '+rowAttrs("spray",s.ip)+'><td><span class="uchev" aria-hidden="true"></span>'+esc(s.ip)+'</td><td>'+esc([s.city,s.country].filter(Boolean).join(", ")||"—")+'</td><td><span class="rk high">'+s.distinctAccountsTargeted+' accounts</span></td><td>'+fmtN(s.totalFailures)+' failures</td><td>'+secGotIn(s)+'</td></tr>').join("");
   const compRows=comp.map(c=>'<tr '+rowAttrs("compromise",c.user)+'><td><span class="uchev" aria-hidden="true"></span>'+esc(c.user)+'</td><td>'+c.patterns.length+' pattern'+(c.patterns.length===1?"":"s")+'</td></tr>').join("");
+  const fineRows=ours.map(s=>'<tr '+rowAttrs("spray",s.ip)+'><td><span class="uchev" aria-hidden="true"></span>'+esc(s.ip)+'</td><td>'+esc(secOurs(s))+'</td></tr>').concat(
+    usual.map(c=>'<tr '+rowAttrs("compromise",c.user)+'><td><span class="uchev" aria-hidden="true"></span>'+esc(c.user)+'</td><td>'+esc(secUsual(c.patterns[0]))+'</td></tr>')).join("");
   const back=keepRow(el);
   if(put(el,(busy? '<p class="hint">Okta only takes so many questions a minute, so a long scan sometimes waits for its turn. You can keep using Sightline meanwhile.</p>' : "")+
     (any&&secOld()? '<p class="hint">This still shows what the last scan found, until a new one is done.</p>' : "")+
     (j.note&&any? '<div class="lknote">'+esc(j.note)+'</div>' : "")+
     (any? "" : busy? '<div class="empty">Nothing found so far.</div>' : j.note? '<div class="empty">'+esc(j.note)+'</div>' : "")+
-    (spray.length? '<div class="gsec"><b>Possible password spray ('+spray.length+')</b><div class="scroll"><table><tr><th>IP</th><th>Location</th><th>Accounts targeted</th><th>Failures</th></tr>'+sprayRows+'</table></div></div>' : "")+
-    (comp.length? '<div class="gsec"><b>Possible account compromise ('+comp.length+')</b><div class="scroll"><table><tr><th>Account</th><th></th></tr>'+compRows+'</table></div></div>' : ""))) back();
+    (spray.length? '<div class="gsec"><b>Possible password spray ('+spray.length+')</b><div class="scroll"><table><tr><th>IP</th><th>Location</th><th>Accounts targeted</th><th>Failures</th><th>Did anyone get in?</th></tr>'+sprayRows+'</table></div></div>' : "")+
+    (comp.length? '<div class="gsec"><b>Possible account compromise ('+comp.length+')</b><div class="scroll"><table><tr><th>Account</th><th></th></tr>'+compRows+'</table></div></div>' : "")+
+    (fine? '<div class="gsec"><b>Probably harmless ('+fine+')</b><div class="scroll"><table><tr><th>IP or account</th><th>Why</th></tr>'+fineRows+'</table></div></div>' : ""))) back();
 }
+// What is normal here, in words: whose address it is, and whether someone had been at a place before. The server works it out (security.js).
+const secDay=t=>new Date(t).toLocaleDateString([],{month:"short",day:"numeric"});
+const secPeople=s=>(s.signedIn.atLeast?"at least ":"")+fmtN(s.signedIn.people);
+const secOurs=s=>{ const n=secPeople(s)+" of your people sign in from here"; return n[0].toUpperCase()+n.slice(1); };
+const secUsual=p=>p.usedBefore? "Had signed in from "+(p.usedBefore.same==="city"? "that city" : "there")+" since "+secDay(p.usedBefore.since) : "";
+const secGotIn=s=>s.notChecked? "Could not be checked" : !s.signedIn? "Not checked yet" : s.gotIn.length? '<span class="rk high">'+s.gotIn.length+' account'+(s.gotIn.length===1?"":"s")+' signed in</span>' : "Nobody got in";
+const secChips=l=>'<div class="gppl">'+l.map(u=>'<span class="chip" data-k="user" data-v="'+esc(u)+'">'+esc(u)+'</span>').join("")+'</div>';
 function securitySprayDetailHTML(s){
-  return '<div class="gsec"><b>IP</b><div class="gscope"><span>Address</span><span>'+esc(s.ip)+'</span></div>'+(s.city||s.country? '<div class="gscope"><span>Location</span><span>'+esc([s.city,s.country].filter(Boolean).join(", "))+'</span></div>' : "")+'<div class="gscope"><span>Accounts targeted</span><span>'+s.distinctAccountsTargeted+'</span></div><div class="gscope"><span>Total failures</span><span>'+fmtN(s.totalFailures)+'</span></div></div>'+
-    '<div class="gsec"><b>Sample accounts</b><div class="gppl">'+s.sampleAccounts.map(u=>'<span class="chip" data-k="user" data-v="'+esc(u)+'">'+esc(u)+'</span>').join("")+'</div></div>'+
-    '<p class="gsub">This is a pattern match on failed sign-ins, not proof of an attack. Read-only: nothing here can block an IP or lock an account.</p>';
+  const line=(k,v)=>'<div class="gscope"><span>'+k+'</span><span>'+v+'</span></div>', got=s.gotIn||[];
+  return '<div class="gsec"><b>IP</b><div class="gscope"><span>Address</span><span>'+esc(s.ip)+'</span></div>'+(s.city||s.country? '<div class="gscope"><span>Location</span><span>'+esc([s.city,s.country].filter(Boolean).join(", "))+'</span></div>' : "")+'<div class="gscope"><span>Accounts targeted</span><span>'+s.distinctAccountsTargeted+'</span></div><div class="gscope"><span>Total failures</span><span>'+fmtN(s.totalFailures)+'</span></div>'+(s.unknownNames? line("Names that are not in Okta",s.unknownNames+" of "+s.distinctAccountsTargeted) : "")+(s.signedIn? line("Your people signing in from here",esc(secPeople(s))) : line("Your people signing in from here",s.notChecked? "Could not be checked" : "Not checked yet"))+'</div>'+
+    (got.length? '<div class="gsec"><b>Signed in from here after the failures began</b>'+secChips(got)+'<p class="gsub">Look at these first: ask each person whether it was them.</p></div>' : "")+
+    '<div class="gsec"><b>Sample accounts</b>'+secChips(s.sampleAccounts)+'</div>'+
+    (s.probablyOurs? '<p class="gsub">Many of your own people were signing in from this address before the failures began, so it is most likely an office, a VPN or a server, and the failures are typing errors. Blocking it would lock them out.</p>' :
+    '<p class="gsub">This is a pattern match on failed sign-ins, not proof of an attack. Read-only: nothing here can block an IP or lock an account.</p>');
 }
 function securityCompromiseDetailHTML(c){
   return '<div class="xbtn"><button class="ghost" data-secopenuser="'+esc(c.user)+'">Open in People</button></div>'+
-    c.patterns.map(p=>'<div class="gsec"><b>'+p.failedAttempts+' failed attempt'+(p.failedAttempts===1?"":"s")+', then a success somewhere new</b>'+
+    c.patterns.map(p=>'<div class="gsec"><b>'+p.failedAttempts+' failed attempt'+(p.failedAttempts===1?"":"s")+', then a success '+(p.usedBefore? "from a place they had used before" : "somewhere new")+'</b>'+
       '<div class="gscope"><span>Failed from</span><span>'+esc(p.failedFrom.join(", ")||"—")+'</span></div>'+
       '<div class="gscope"><span>Succeeded at</span><span>'+esc(new Date(p.succeededAt).toLocaleString())+'</span></div>'+
-      '<div class="gscope"><span>Succeeded from</span><span>'+esc([p.succeededFrom.city,p.succeededFrom.country,p.succeededFrom.ip].filter(Boolean).join(", "))+'</span></div></div>').join("")+
-    '<p class="gsub">This is a pattern match, not proof of compromise, it could also be a person travelling or using a VPN. Read-only: nothing here can lock the account.</p>';
+      '<div class="gscope"><span>Succeeded from</span><span>'+esc([p.succeededFrom.city,p.succeededFrom.country,p.succeededFrom.ip].filter(Boolean).join(", "))+'</span></div>'+
+      (p.usedBefore? '<div class="gscope"><span>There before</span><span>'+esc("Since "+secDay(p.usedBefore.since)+", from the same "+(p.usedBefore.same==="city"?"city":"address"))+'</span></div>' : p.notChecked? '<div class="gscope"><span>There before</span><span>Could not be checked</span></div>' : "")+'</div>').join("")+
+    (c.probablyHarmless? '<p class="gsub">They had signed in from there before the failures began, so this is most likely a mistyped password and then a normal sign-in.</p>' :
+    '<p class="gsub">This is a pattern match, not proof of compromise, it could also be a person travelling or using a VPN. Read-only: nothing here can lock the account.</p>');
 }
 const secGone="Not in the latest scan.";      // a finding is known by its address or account, never by its place in the list: the next scan can put it elsewhere, or not find it
 drawer.register("spray",{ redraw:renderSecuritySignals, gone:secGone,
-  content(ip){ const s=secShown("passwordSprayIndicators","ip").find(x=>x.ip===ip); return s&&{title:s.ip,sub:"Possible password spray",body:securitySprayDetailHTML(s)}; } });
+  content(ip){ const s=secShown("passwordSprayIndicators","ip").find(x=>x.ip===ip); return s&&{title:s.ip,sub:s.probablyOurs?"Probably your own address":"Possible password spray",body:securitySprayDetailHTML(s)}; } });
 drawer.register("compromise",{ redraw:renderSecuritySignals, gone:secGone,
-  content(user){ const c=secShown("possibleCompromisedAccounts","user").find(x=>x.user===user); return c&&{title:c.user,sub:"Possible account compromise",body:securityCompromiseDetailHTML(c)}; },
+  content(user){ const c=secShown("possibleCompromisedAccounts","user").find(x=>x.user===user); return c&&{title:c.user,sub:c.probablyHarmless?"Probably harmless":"Possible account compromise",body:securityCompromiseDetailHTML(c)}; },
   click(ev){ const b=ev.target.closest("[data-secopenuser]"); if(b){ drawer.close(); openUser(b.dataset.secopenuser); } } });
 $("#secCard").addEventListener("click",ev=>{
   if(ev.target.closest("#secRescan")&&!secBusy()) scanSecurity(!!S.sec.job);
