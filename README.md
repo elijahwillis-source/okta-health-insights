@@ -231,6 +231,8 @@ A rule says what to watch for (successful sign-ins, failed sign-ins, invalid pas
 
 **Integrations.** The **Integrations** page (in the menu) lists what Sightline connects to, in cards grouped by purpose, with Overview, All and Connected tabs, a search box, and a status on each card: Notifications (Slack; Microsoft Teams, Email and Webhook are shown as coming soon), Data sources (Okta, Google Workspace, Device health/osctrl) and AI (Iris, powered by Anthropic). A card opens its page with the details of the connection and how it is set up (by name, never showing a secret).
 
+**Slack app requests** (on the Integrations page, admins only) helps to answer "may this app come into our Slack?". An admin pastes Security's document about Slack apps once; Sightline finds the groups of permissions and the list of uses that are never allowed. After that, paste what an app asks for (a list like `chat:write`, its manifest or its install link) and what it is for, and you get one of six answers: good to approve, ready for Security to review, needs changes first, ask Security, find another way, or won't pass, with the reasons, what to change and a smaller way to do the same. Each permission is judged by the document alone; Iris judges what the app is for. It is advice: nothing is approved or refused in Slack. You can also ask Iris in the chat. Every check is in the audit log. The document is stored in `DATA_DIR/policy.json`, is never shown again, and is sent to the Anthropic API with each check.
+
 **Slack** is optional, set up with one pasted file, and only about where alerts go. On the Integrations page, the Slack card opens a page with the connection (default channel, test message, last problem) and **Alert routing**: for each alert that is checked on the server (location alerts), a switch for "send to Slack" and a channel box (empty means the default channel). Saving routing needs a reason and is audited like any other change to an alert. Alerts that are checked in the browser (the error and Google alerts) cannot go to Slack yet, and the page says so. **Set up Slack** opens a step-by-step guide (admins and owners) that shows what to click, with a simplified picture of each Slack screen, the real manifest ready to copy, a ready-made message for whoever runs Sightline, and a last step that notices by itself when Slack is connected and can send a test message. In short:
 
 1. Open https://api.slack.com/apps, choose **Create New App**, then the option that mentions a **manifest**, pick the workspace, choose the **JSON** tab, and paste `integrations/slack/app-manifest.json` (the guide has a **Copy the manifest** button, and `GET /api/slack/manifest` downloads it). It already asks for exactly the permissions needed: `chat:write` and `chat:write.public` (post to public channels without an invite). Sightline can only post: it cannot read channels or messages, and Slack never calls back.
@@ -312,7 +314,7 @@ Clicking a row sends only the error text, the app name, the event type and two c
 
 ## Privacy
 
-Events are kept in memory only, and are not written to disk. When someone uses the assistant, the dashboard summary and any events it looks up are sent to the Anthropic API. If that isn't acceptable for your data, leave `ANTHROPIC_API_KEY` unset and the assistant is switched off.
+Events are kept in memory only, and are not written to disk. When someone uses the assistant, the dashboard summary and any events it looks up are sent to the Anthropic API. Checking a Slack app sends the request and Security's document about Slack apps. If that isn't acceptable for your data, leave `ANTHROPIC_API_KEY` unset and the assistant is switched off.
 
 ## API
 
@@ -334,6 +336,9 @@ Events are kept in memory only, and are not written to disk. When someone uses t
 | `POST /api/geo/preview` | `{rule}`: what a location rule would have caught in the data held (admin and owner) |
 | `PUT /api/policy/geo-rules` | `{baseVersion, rules, why}`: save the location rules; needs a reason, audited (admin and owner) |
 | `GET /api/slack`, `GET /api/slack/manifest`, `POST /api/slack/test` | Slack status (never the token), the app manifest, and a test message (admin and owner) |
+| `GET /api/slack-apps` | What was found in Security's rules for Slack apps, never the document itself (admin and owner) |
+| `POST /api/slack-apps/check` | `{name, permissions, purpose}`: one Slack app held against those rules, with the verdict and the advice; audited, shares the assistant's rate limit (admin and owner) |
+| `PUT /api/policy/slack-rules` `{baseVersion, text, from}`, `DELETE` | Add, replace or remove those rules; audited without the text (admin and owner) |
 | `GET /api/osctrl/devices?q=…` | Every device from osctrl that fits `q` (hostname, serial, OS version, last check-in, health). `left` says how many are still being looked at: ask again until it is 0 |
 | `GET /api/osctrl/devices/<hostname-or-serial-or-uuid>` | One device's full detail: identity, OS, agent, battery, storage, uptime, apps and the health score breakdown |
 | `POST /api/osctrl/devices/<uuid>/check` | Starts "Check this Mac" (the same role as Iris; written in the audit log). `GET` on the same address tells how far it is, only to the person who asked |
@@ -344,6 +349,7 @@ Events are kept in memory only, and are not written to disk. When someone uses t
 bash test/smoke.sh          # Okta side: server, endpoints, lookups, assistant (fake Okta, fake Anthropic)
 bash test/smoke-google.sh   # Google side: a strict fake Google that verifies the signed sign-in
 node test/geo-unit.js       # location rules and the Slack sender: logic, no servers
+node test/slack-apps-unit.js # a Slack app held against Security's rules, with a made-up rulebook
 node test/osctrl-unit.js    # device health: what the readings mean, the score, and a fleet of 1,200 Macs against a fake osctrl
 node test/osctrl-session-unit.js # signing in to osctrl: thrown out, wrong password, no answer
 node test/mac-checks-unit.js  # the live checks on one Mac: only that Mac is asked, and its answer is read right
