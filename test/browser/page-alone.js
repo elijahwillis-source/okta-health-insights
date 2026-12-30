@@ -30,7 +30,8 @@ async function open({ world = {}, view = "overview", width = 1440, height = 900,
   // a change of the shared rules: w.save(path, how, body) says what the server does with it ({ fail, status } refuses it)
   const policyNow = () => ({ suppressions: w.suppressions, approvals: w.approvals, alertRules: null, geoRules: [], meta: Object.assign({ version: 1, persistent: true, canEdit: true, actor: { name: "unknown" }, roleBased: false, slackRules: !!(w.slackRules && w.slackRules.configured) }, w.meta) });
   const answers = {
-    "/api/slack-apps": () => w.slackRules || { configured: false }, "/api/slack-apps/check": (u, how, body) => w.checkApp(body),
+    "/api/slack-apps": () => Object.assign({ requests: w.requests || { connected: false, items: [] } }, w.slackRules || { configured: false }), "/api/slack-apps/requests/check": (u, how, body) => w.again(body),
+    "/api/slack-apps/check": (u, how, body) => w.checkApp(body),
     "/api/policy/slack-rules": (u, how, body) => { const no = w.save(how, body, u); return no || policyNow(); },
     "/api/me": () => Object.assign({ authenticated: true, name: "Open access", email: "", role: "owner", via: "open", roleBased: false, assistantRole: "user" }, w.me),
     "/api/status": () => ({ live: true, org: "example", assistant: w.assistant, serverTime: NOW, eventCount: w.events.length, appCount: 0, lastPollOk: new Date(NOW).toISOString(), lastError: null, catchingUp: false, lookbackDays: 7, catchUp: { headCaughtUp: true, historyDone: true, pct: 100 }, lookup: true, appLookup: true,
