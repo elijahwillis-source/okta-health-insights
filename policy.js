@@ -5,6 +5,8 @@
  *   suppressions  "known errors": a rule that stops matching errors counting and alerting (never silently: the page always
  *                 says how many are hidden, by which rules, and why)
  *   approvals     a decision about a Google app: approved (for exactly the access it had when reviewed) or flagged as not allowed
+ *   slackStandard Security's document about Slack apps, as someone pasted it (slack-apps.js reads it). Confidential: only what was FOUND in it is ever sent
+ *                 to the page or written in the audit log, never its text
  *   geoRules      location alerts: which places to be told about (worked out on the server by geo.js; kept here so they are shared and audited)
  *
  * Every change needs a reason, is checked for version conflicts (two admins cannot overwrite each other), and is written to an
@@ -13,8 +15,9 @@
  */
 const fs = require("fs"), path = require("path"), crypto = require("crypto");
 const { normalizeRule: normalizeGeoRule } = require("./geo");
+const { readStandard } = require("./slack-apps");
 
-const LIMITS = { rules: 300, approvals: 3000, why: 1000, name: 120, ticket: 200, text: 200, list: 20, scopes: 120 };
+const LIMITS = { rules: 300, approvals: 3000, why: 1000, name: 120, ticket: 200, text: 200, list: 20, scopes: 120, standard: 60000 };
 const CATS = ["signin", "provision", "token", "access", "other"];
 const err = (status, message, extra) => Object.assign(new Error(message), { status }, extra || {});
 const str = (v, max) => String(v == null ? "" : v).replace(/\s+/g, " ").trim().slice(0, max);
@@ -37,16 +40,22 @@ function cleanExpiry(v, requireExpiry) {
 }
 const needWhy = v => { const w = str(v, LIMITS.why); if (w.length < 10) throw err(400, "Say why (at least a short sentence). The reason is shown to everyone and kept in the audit log."); return w; };
 
+// what the logs may know about Security's document: which version, how much was found in it, and a fingerprint to tell two versions apart
+function aboutStandard(s) {
+  if (!s) return null; const r = readStandard(s.text);
+  return { from: s.from, savedAt: s.savedAt, permissions: r.tiers.map(t => ({ tier: t.n, count: t.scopes.length })), never: r.never.length, characters: s.text.length, fingerprint: crypto.createHash("sha256").update(s.text).digest("hex").slice(0, 12) };
+}
+
 function createPolicy(opts) {
   const { dir, log, admins = [], requireExpiry = false, verifiedIdentity = false, roleBased = false, onAudit = null } = opts;
   const file = path.join(dir, "policy.json"), auditFile = path.join(dir, "audit.jsonl");
-  let state = { version: 0, updatedAt: null, suppressions: [], approvals: [], alertRules: null, geoRules: [] };
+  let state = { version: 0, updatedAt: null, suppressions: [], approvals: [], alertRules: null, geoRules: [], slackStandard: null };
   let persistent = false, writeError = "", memAudit = [];
 
   try { fs.mkdirSync(dir, { recursive: true }); } catch { /* reported below */ }
   try {
     const raw = JSON.parse(fs.readFileSync(file, "utf8"));
-    state = { version: +raw.version || 0, updatedAt: raw.updatedAt || null, suppressions: Array.isArray(raw.suppressions) ? raw.suppressions : [], approvals: Array.isArray(raw.approvals) ? raw.approvals : [], alertRules: Array.isArray(raw.alertRules) ? raw.alertRules : null, geoRules: Array.isArray(raw.geoRules) ? raw.geoRules : [] };
+    state = { version: +raw.version || 0, updatedAt: raw.updatedAt || null, suppressions: Array.isArray(raw.suppressions) ? raw.suppressions : [], approvals: Array.isArray(raw.approvals) ? raw.approvals : [], alertRules: Array.isArray(raw.alertRules) ? raw.alertRules : null, geoRules: Array.isArray(raw.geoRules) ? raw.geoRules : [], slackStandard: raw.slackStandard && typeof raw.slackStandard.text === "string" ? raw.slackStandard : null };
     log("Policy loaded: " + state.suppressions.length + " known-error rules, " + state.approvals.length + " app decisions (version " + state.version + ")");
   } catch (e) { if (e.code !== "ENOENT") log("Policy file could not be read, starting empty: " + e.message); }
   try { fs.accessSync(dir, fs.constants.W_OK); persistent = true; } catch (e) { writeError = "The data folder (" + dir + ") is not writable: " + e.message; log("Policy: " + writeError); }
@@ -69,7 +78,7 @@ function createPolicy(opts) {
   function snapshot(actor) {
     return { suppressions: state.suppressions, approvals: state.approvals, alertRules: roleBased ? state.alertRules : null, geoRules: state.geoRules,
       meta: { version: state.version, updatedAt: state.updatedAt, persistent, writeError, canEdit: canEdit(actor), actor: { name: actor.name, verified: !!actor.verified, role: actor.role || null }, requireExpiry,
-        rolesEnforced: !!(roleBased || (admins.length && verifiedIdentity)), roleBased, role: actor.role || null, alertRulesShared: !!(roleBased && state.alertRules), adminsConfigured: admins.length > 0, identityVerified: !!actor.verified } };
+        rolesEnforced: !!(roleBased || (admins.length && verifiedIdentity)), roleBased, role: actor.role || null, alertRulesShared: !!(roleBased && state.alertRules), adminsConfigured: admins.length > 0, identityVerified: !!actor.verified, slackRules: !!state.slackStandard } };
   }
   // run a change: permission, version check, apply, save, audit
   function change(actor, baseVersion, fn) {
@@ -134,6 +143,24 @@ function createPolicy(opts) {
         }
         for (const o of state.geoRules) if (!ids.has(o.id)) audit(actor, "georule.delete", o.id, o, null, note);
         state.geoRules = next; return { count: next.length };
+      });
+    },
+    slackStandard() { return state.slackStandard; },
+    saveSlackStandard(actor, baseVersion, input) {
+      return change(actor, baseVersion, () => {
+        const text = String((input && input.text) || "").trim(), from = str(input && input.from, LIMITS.why);
+        if (text.length > LIMITS.standard) throw err(400, "That is longer than " + LIMITS.standard + " characters. Paste only the document about Slack apps.");
+        const read = readStandard(text); if (!read.tiers.length) throw err(400, read.problems[0]);
+        if (from.length < 4) throw err(400, "Say which version this is, for example the date on the document or its link.");
+        const before = aboutStandard(state.slackStandard);
+        state.slackStandard = { text, from, savedBy: actor.name, savedVerified: !!actor.verified, savedAt: new Date().toISOString() };
+        audit(actor, "slackrules.save", "slack-rules", before, aboutStandard(state.slackStandard), from); return { problems: read.problems };
+      });
+    },
+    removeSlackStandard(actor, baseVersion, why) {
+      return change(actor, baseVersion, () => {
+        if (!state.slackStandard) throw err(404, "There are no Slack rules to remove.");
+        const before = aboutStandard(state.slackStandard); state.slackStandard = null; audit(actor, "slackrules.remove", "slack-rules", before, null, str(why, LIMITS.why)); return {};
       });
     },
     geoRulesEnabled() { return state.geoRules.filter(r => r.enabled); },

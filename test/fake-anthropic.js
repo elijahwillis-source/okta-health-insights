@@ -11,6 +11,11 @@ http.createServer((q, r) => {
       global.__lastChatSystem = j.system; global.__lastChatTools = (j.tools || []).map(x => x.name);
       for (let i = j.messages.length - 1; i >= 0; i--) if (j.messages[i].role === "user" && typeof j.messages[i].content === "string" && !j.messages[i].content.includes("Please answer now")) { global.__lastChatUser = j.messages[i].content; break; }
     }
+    if (j.output_config) {      // one Slack app next to Security's rules: an answer in fixed fields
+      const bad = JSON.stringify(j.messages[0]).includes("watch-everybody");
+      r.writeHead(200, { "content-type": "application/json" });
+      return r.end(JSON.stringify({ stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify({ what_it_is: "A made-up app.", known_from: "request", summary: "Fake summary.", breaks_rule: bad ? [{ rule: "Watching People", why: "It follows everybody." }] : [], to_fix: [], other_way: [] }) }] }));
+    }
     const last = j.messages[j.messages.length - 1];
     const first = JSON.stringify(j.messages[0]);
     const lastIsToolResult = Array.isArray(last.content) && last.content[0] && last.content[0].type === "tool_result";
@@ -38,6 +43,8 @@ http.createServer((q, r) => {
       r.end(JSON.stringify({ stop_reason: "tool_use", content: [{ type: "tool_use", id: "t4", name: "lookup_device_health", input: { device: "mac-077" } }] }));
     else if (JSON.stringify(j.messages[0]).includes("run-device-check"))   // ask for a live, read-only device recipe
       r.end(JSON.stringify({ stop_reason: "tool_use", content: [{ type: "tool_use", id: "t5", name: "run_device_check", input: { device: "mac-077", check: "disk_full" } }] }));
+    else if (JSON.stringify(j.messages[0]).includes("check-slack-app"))   // hold a Slack app against Security's rules
+      r.end(JSON.stringify({ stop_reason: "tool_use", content: [{ type: "tool_use", id: "t7", name: "check_slack_app", input: { name: "Helper", permissions: "chat:write.public", purpose: "Posts a line when a build fails." } }] }));
     else if (JSON.stringify(j.messages[0]).includes("security-sweep"))   // ask for the org-wide suspicious-activity scan
       r.end(JSON.stringify({ stop_reason: "tool_use", content: [{ type: "tool_use", id: "t6", name: "find_suspicious_activity", input: { days: 7 } }] }));
     else

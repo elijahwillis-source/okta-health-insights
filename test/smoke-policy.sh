@@ -79,6 +79,23 @@ check "... including the removals, with the reason given"      true "$(echo "$AU
 check "... and switching a rule off is recorded as that"       suppression.disable "$(echo "$AU" | jq_ 'JSON.stringify(j.rows.map(r=>r.action))')"
 check "... the old and new versions of a change are kept"      true "$(echo "$AU" | jq_ 'j.rows.some(r=>r.action==="suppression.disable"&&r.before&&r.after&&r.before.enabled===true&&r.after.enabled===false)')"
 
+echo "--- Security's rules for Slack apps ---"
+G='{"name":"Helper","permissions":"chat:write","purpose":"Posts a line when a build fails."}'
+check "none yet: it says so"                                    '"configured":false' "$(curl -s $U/api/slack-apps)"
+check "... and an app cannot be checked (409), with what to do" "Add Security" "$(curl -s -X POST -H "$J" -d "$G" $U/api/slack-apps/check)"
+std() { node -e 'console.log(JSON.stringify({text:process.argv[1]||require("./test/slack-standard").text,from:process.argv[2]}))' "$1" "$2"; }
+save() { curl -s -X PUT -H "$J" -H "x-sightline-name: Dana Admin" -d "$1" $U/api/policy/slack-rules; }
+check "a text that is not a rulebook is refused, with what is missing" "could not find the groups" "$(save "$(std "Be nice. chat:write is fine." "a note")")"
+check "... and so is one without saying which version it is"    "which version" "$(save "$(std "" "")")"
+check "the made-up rulebook is saved"                           '"slackRules":true' "$(save "$(std "" "Made-up rules, version 1")")"
+SR=$(curl -s $U/api/slack-apps)
+check "the page is told what was found in it"                   true "$(echo "$SR" | jq_ 'j.configured&&j.tiers.length===3&&j.tiers[0].permissions===6&&j.tiers[2].refused&&j.never.length===3&&j.from==="Made-up rules, version 1"&&j.savedBy==="Dana Admin"')"
+check "... but the document itself is not handed out again"     false "$(echo "$SR$(curl -s $U/api/policy)" | grep -q 'Nobody agreed to that' && echo true || echo false)"
+check "the policy history says who saved which version, without the document" true "$(curl -s "$U/api/policy/audit" | jq_ 'const r=j.rows.find(r=>r.action==="slackrules.save");r.actor==="Dana Admin"&&r.why==="Made-up rules, version 1"&&r.after.never===3&&!JSON.stringify(j).includes("Nobody agreed")')"
+CK=$(curl -s -X POST -H "$J" -d "$G" $U/api/slack-apps/check)
+check "without Iris the permissions are checked, and it is not called good" true "$(echo "$CK" | jq_ 'j.verdict==="ask"&&j.scopes[0].light==="green"&&/ANTHROPIC_API_KEY/.test(j.irisProblem)')"
+check "a form without permissions is refused (400)"             400 "$(code -X POST -H "$J" -d '{"name":"Helper","permissions":"it posts","purpose":"Posts a line when a build fails."}' $U/api/slack-apps/check)"
+
 echo "--- it survives a restart ---"
 kill ${PIDS[-1]}; sleep 1
 start PORT=8071 DATA_DIR=$D1; sleep 3.5
@@ -86,6 +103,9 @@ S2=$(curl -s $U/api/policy)
 check "after a restart the app decisions are still there"       1 "$(echo "$S2" | jq_ 'j.approvals.length')"
 check "... and the version carries on"                          true "$(echo "$S2" | jq_ 'j.meta.version>=6')"
 check "... and so does the audit log"                           true "$(curl -s "$U/api/policy/audit" | jq_ 'j.rows.length>=7')"
+check "... and Security's rules for Slack"                      true "$(curl -s $U/api/slack-apps | jq_ 'j.configured&&j.tiers.length===3')"
+check "they can be taken away again"                            '"slackRules":false' "$(curl -s -X DELETE -H "x-sightline-name: Dana Admin" "$U/api/policy/slack-rules")"
+check "... completely"                                          false "$(grep -q 'Nobody agreed to that' $D1/policy.json $D1/audit.jsonl && echo true || echo false)"
 check "the policy file is on disk, readable"                    approvals "$(cat $D1/policy.json)"
 
 echo "--- roles, identity and forged headers ---"

@@ -274,7 +274,15 @@ function noteApp(e) {
 // Her instructions, her tools and the loop that talks to Claude live in iris.js (tested in test/iris-unit.js). This is all she can reach.
 const { createIris, createTools, createClaude } = require("./iris.js");
 const irisTools = createTools({ events: () => state.events, apps: () => state.apps, appsSeen: () => state.appSeen.values(), searchUser: lookups.user, searchApp: lookups.app, sweep: days => scans.run(days), placeBefore,
-  googleEvents: () => google.events({}), approvals: () => policy.approvals(), supOf, osctrl, onDeviceCheck: recordDeviceCheck });
+  googleEvents: () => google.events({}), approvals: () => policy.approvals(), supOf, osctrl, onDeviceCheck: recordDeviceCheck, checkSlackApp });
+// A Slack app held against Security's rules (slack-apps.js): the page and Iris's chat use the same check, admins only, and every check is written down
+const { createAppCheck, readStandard } = require("./slack-apps.js");
+const appChecks = createAppCheck({ standard: () => policy.slackStandard(), judge: q => iris.reviewSlackApp(q),
+  record: x => audit.write({ cat: "policy", action: "slackapp.check", actor: x.actor, ip: x.actor && x.actor.ip, ua: x.actor && x.actor.ua, target: x.app, detail: x.title + ". Asks for " + x.scopes.join(", ") }) });
+async function checkSlackApp(form, actor) {
+  if ((auth.enabled || auth.misconfigured) && !auth.roleAtLeast(actor, "admin")) return { error: "Only admins can check Slack apps." };
+  return appChecks.check(form, actor);
+}
 // Every live check of a Mac is written down, by whoever asked and whichever way: the answer shows which programs someone has open
 function recordDeviceCheck({ actor, device, check, by }) { audit.write({ cat: "device", action: "device.check", actor, ip: actor && actor.ip, ua: actor && actor.ua, target: device, detail: "Looked at: " + check + (by ? ", through " + by : "") }); }
 const iris = createIris({ claude: createClaude({ key: cfg.anthropicKey, url: cfg.anthropicUrl, model: cfg.model, log }), tools: irisTools, log });
@@ -552,11 +560,24 @@ const server = http.createServer(async (req, res) => {
       audit.write({ cat: "alerts", action: "slack.test", ok: !!r.ok, actor: a, ip: a.ip, ua: a.ua, target: slack.info().channel, detail: r.ok ? "Test message posted" : "Test message failed: " + r.error });
       return send(req, res, 200, { ok: !!r.ok, error: r.error || null, hint: r.ok ? null : (r.error === "not_configured" ? "Set SLACK_BOT_TOKEN and SLACK_CHANNEL first." : slack.hint(r.error)) });
     }
+    // ---- Slack apps against Security's rules. The document itself is never sent back, only what was found in it
+    if (url.pathname === "/api/slack-apps" && req.method === "GET") {
+      if (!auth.roleAtLeast(who, "admin")) return forbid("admin");
+      const s = policy.slackStandard(), r = s && readStandard(s.text);
+      return send(req, res, 200, s ? { configured: true, from: s.from, savedBy: s.savedBy, savedAt: s.savedAt, tiers: r.tiers.map(t => ({ name: t.name, refused: t.refused, permissions: t.scopes.length })), never: r.never.map(x => x.name), problems: r.problems } : { configured: false });
+    }
+    if (url.pathname === "/api/slack-apps/check" && req.method === "POST") {
+      if (!auth.roleAtLeast(who, "admin")) return forbid("admin");
+      if (!rateOk(rateKeyOf(req))) return send(req, res, 429, { error: "Too many checks in a minute. Wait a moment." });
+      return send(req, res, 200, await appChecks.check(await readBody(req), actorOf(req)));
+    }
     if (url.pathname.startsWith("/api/policy/") && ["POST", "PUT", "DELETE"].includes(req.method)) {
       if (!policyRateOk(rateKeyOf(req))) return send(req, res, 429, { error: "Too many changes in a minute. Slow down." });
       const actor = actorOf(req), v = url.searchParams.get("v");
       let m;
       if (req.method === "PUT" && url.pathname === "/api/policy/geo-rules") { const b = await readBody(req); return send(req, res, 200, policy.setGeoRules(actor, b.baseVersion, b.rules, b.why)); }
+      if (req.method === "PUT" && url.pathname === "/api/policy/slack-rules") { const b = await readBody(req); return send(req, res, 200, policy.saveSlackStandard(actor, b.baseVersion, b)); }
+      if (req.method === "DELETE" && url.pathname === "/api/policy/slack-rules") return send(req, res, 200, policy.removeSlackStandard(actor, v, url.searchParams.get("why")));
       if (req.method === "PUT" && url.pathname === "/api/policy/alert-rules") { const b = await readBody(req); return send(req, res, 200, policy.setAlertRules(actor, b.baseVersion, b.rules, b.why)); }
       if (req.method === "POST" && url.pathname === "/api/policy/suppressions") { const b = await readBody(req); return send(req, res, 201, policy.createSuppression(actor, b.baseVersion, b.rule)); }
       if (req.method === "PUT" && (m = /^\/api\/policy\/suppressions\/([\w-]+)$/.exec(url.pathname))) { const b = await readBody(req); return send(req, res, 200, policy.updateSuppression(actor, b.baseVersion, m[1], b.patch)); }

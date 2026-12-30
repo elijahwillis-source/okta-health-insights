@@ -112,6 +112,14 @@ check "assistant flags a cut-off answer"         "cut off" "$(chat cutoff)"
 check "assistant explains a persistent empty reply" "empty reply (stop reason: end_turn)" "$(chat always-empty)"
 check "assistant tries again when Claude is busy for a moment" "ANSWERED AFTER BUSY" "$(chat busy-once)"
 check "assistant says plainly when Claude declines"  "Claude declined to answer" "$(chat decline-me)"
+# a Slack app held against Security's rules (made up), with Iris judging what it is for
+curl -s $A -X PUT -H 'content-type: application/json' -H 'x-sightline-name: Dana Admin' -d "$(node -p 'JSON.stringify({text:require("./test/slack-standard").text,from:"Made-up rules, version 1"})')" localhost:8099/api/policy/slack-rules >/dev/null
+app() { curl -s $A -X POST -H 'content-type: application/json' -d "{\"name\":\"Helper\",\"permissions\":\"$1\",\"purpose\":\"$2\"}" localhost:8099/api/slack-apps/check; }
+check "a small Slack app is good to approve"     '"verdict":"ok"' "$(app chat:write 'Posts a line when a build fails.')"
+check "one that is for something never allowed is not, however small" '"verdict":"no"' "$(app chat:write 'watch-everybody all day long')"
+check "one that wants too much needs another way" '"verdict":"other"' "$(app 'chat:write, chat:write.public' 'Posts a line when a build fails.')"
+check "Iris uses the same check in the chat"     'Not like this' "$(chat check-slack-app)"
+check "each check is written down"               true "$(curl -s $A "localhost:8099/api/audit?action=slackapp.check" | jq_ 'j.rows.length===4&&j.rows[0].target==="Helper"')"
 check "chat rejects bad history"   400 "$(code $A -XPOST localhost:8099/api/chat -H 'content-type: application/json' -d '{"messages":[{"role":"assistant","content":"x"}]}')"
 check "unknown route -> 404"       404 "$(code $A localhost:8099/nope)"
 

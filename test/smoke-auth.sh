@@ -78,6 +78,8 @@ check "a user can SEE location alerts and where sign-ins come from"  200 "$(code
 check "a user cannot change location rules (403)"                      403 "$(code -b $J/user -X PUT -H "$H" -d '{"baseVersion":'$GV',"rules":['"$GR"'],"why":"Trying to add one as a user"}' $U/api/policy/geo-rules)"
 check "a user cannot try a location rule (403)"                        403 "$(code -b $J/user -X POST -H "$H" -d '{"rule":'"$GR"'}' $U/api/geo/preview)"
 check "a user cannot see the Slack settings, the manifest or send a test (403)" 403403403 "$(code -b $J/user $U/api/slack)$(code -b $J/user $U/api/slack/manifest)$(code -b $J/user -X POST -H "$H" $U/api/slack/test)"
+check "a user cannot read Security's Slack rules, check an app or change the rules (403)" 403403403 "$(code -b $J/user $U/api/slack-apps)$(code -b $J/user -X POST -H "$H" -d '{}' $U/api/slack-apps/check)$(code -b $J/user -X PUT -H "$H" -d '{"text":"x","from":"version 1"}' $U/api/policy/slack-rules)"
+check "an admin can read them"                                         '"configured":false' "$(curl -s -b $J/admin $U/api/slack-apps)"
 check "an admin can try a location rule"                               200 "$(code -b $J/admin -X POST -H "$H" -d '{"rule":'"$GR"'}' $U/api/geo/preview)"
 check "an admin can read the Slack settings, which never include a token" '"configured":false' "$(curl -s -b $J/admin $U/api/slack)"
 check "an admin can download the Slack manifest"                       200 "$(code -b $J/admin $U/api/slack/manifest)"
