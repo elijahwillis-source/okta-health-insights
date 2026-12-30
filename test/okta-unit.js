@@ -181,6 +181,19 @@ const noSleep = async () => {};
     const r = await o.searchSignIns("ann@example.com", { since: "2026-12-10T08:00:00.000Z", until: "2026-12-20T08:00:00.000Z" }), q = asked[0], r2 = await o.searchSignIns("ann", { since: "x", until: "y" });
     ok("one person's sign-ins: found by name as Okta's search does it (capitals do not matter), sign-ins only, between two moments, oldest first", q.get("q") === "ann@example.com" && q.get("filter") === SIGNINS && q.get("since") === "2026-12-10T08:00:00.000Z" && q.get("until") === "2026-12-20T08:00:00.000Z" && q.get("sortOrder") === "ASCENDING", asked.map(String));
     ok("... one question at a time, and whether there is more: who asks decides from when to go on", asked.length === 2 && r.events.length === 1 && r.more === true && r2.more === false); }
+  { const asked = [], at = (id, user, ip, city, min) => { const e = raw(id, min, "SUCCESS"); e.actor = { type: "User", id: "00u", alternateId: user, displayName: user }; e.client = { ipAddress: ip, geographicalContext: { city, country: "United States" } }; return e; };
+    let body = []; const o = createOkta({ ...base, rpm: 600 }, { fetch: fakeOkta(url => { asked.push(qp(url)); return { status: 200, body }; }).fetch }), when = { since: "2026-12-01T00:00:00.000Z", until: "2026-12-20T00:00:00.000Z" };
+    const OK = SIGNINS + ' and outcome.result eq "SUCCESS"', home = { ip: "203.0.113.10", city: "Austin", country: "United States" };
+    body = [at("a", "ann@example.com", "203.0.113.10", "Austin", 5)]; const r = await o.searchSignInsFrom("203.0.113.10", when), q = asked[0];
+    ok("who signs in from an address: one question, only the ones that worked, oldest first", asked.length === 1 && q.get("filter") === OK + ' and client.ipAddress eq "203.0.113.10"' && q.get("since") === when.since && q.get("until") === when.until && q.get("sortOrder") === "ASCENDING" && r.events.length === 1 && r.more === false, asked.map(String));
+    const bad = await o.searchSignInsFrom('1.1.1.1" or eventType sw "', when).then(() => null, e => e); ok("... and nothing but an address gets into the question", bad && asked.length === 1);
+    body = [at("s", "joann@example.com", "203.0.113.10", "Austin", 90), at("c", "ann@example.com", "203.0.113.99", "Austin", 80), at("a", "Ann@example.com", "203.0.113.10", "Austin", 70)]; const p = await o.firstSignInAt("ann@example.com", home, when), f = asked[1];
+    ok("had someone been there before: asked by name, for the address or the city", f.get("q") === "ann@example.com" && f.get("filter") === OK + ' and (client.ipAddress eq "203.0.113.10" or client.geographicalContext.city eq "Austin")' && f.get("until") === when.until && f.get("sortOrder") === "ASCENDING", String(f));
+    ok("... the address counts most, and somebody with a longer name is somebody else", p && p.same === "address" && p.since === body[2].published, JSON.stringify(p));
+    body = body.slice(0, 2); const c = await o.firstSignInAt("ann@example.com", home, when); ok("... else the city", c && c.same === "city" && c.since === body[1].published, JSON.stringify(c));
+    body = body.slice(0, 1); ok("... else no", await o.firstSignInAt("ann@example.com", home, when) === null);
+    const n = asked.length; await o.firstSignInAt("ann@example.com", { ip: "203.0.113.10", city: 'X" or eventType sw "' }, when); ok("... a city that could change the question is left out of it", asked[n].get("filter") === OK + ' and (client.ipAddress eq "203.0.113.10")', String(asked[n]));
+    ok("... and with no place there is no question", await o.firstSignInAt("ann@example.com", { ip: null, city: null }, when) === null && asked.length === n + 1); }
 
   console.log("\n--- the app list ---");
   { const f = fakeOkta(url => qp(url).get("after") ? { status: 200, body: [{ id: "0oa3", label: "Workday", status: "INACTIVE" }] }

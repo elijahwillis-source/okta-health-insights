@@ -15,7 +15,8 @@
  * Tests pass a fake fetch (and sleep) instead of a server.
  */
 const crypto = require("crypto");
-const { isFail } = require("./public/alerts-core.js");
+const { isFail, idRefs } = require("./public/alerts-core.js");
+const { localPart } = require("./public/view-core.js");
 const b64u = b => Buffer.from(b).toString("base64url");
 
 /* ------------------------------------------------------------ the event shape */
@@ -211,6 +212,25 @@ function createOkta(cfg, opts = {}) {
     return { events: json.map(slim), more: !!next && json.length > 0 };
   }
 
+  // ... and what is normal, so that the scan does not take an office for an attacker, or someone at home for a thief (security.js).
+  // Every successful sign-in from one address, whoever it was, oldest first: one question.
+  async function searchSignInsFrom(ip, { since, until }) {
+    if (!/^[0-9a-f:.]{3,45}$/i.test(String(ip))) throw new Error("not an IP address");
+    const { json, next } = await oktaGet(logsUrl([["since", since], ["until", until], ["filter", SIGNINS + ` and outcome.result eq "SUCCESS" and client.ipAddress eq "${ip}"`], ["limit", "1000"], ["sortOrder", "ASCENDING"]]), 0, "ask");
+    return { events: json.map(slim), more: !!next && json.length > 0 };
+  }
+  // The first time this person signed in from this address, or else from this city: { since, same }, or null. q= can also find someone whose
+  // name contains this one, so a few are asked for and the person is checked.
+  async function firstSignInAt(user, { ip, city, country }, { since, until }) {
+    const plain = x => typeof x === "string" && x && !/["\\\u0000-\u001f]/.test(x), where = [];
+    if (/^[0-9a-f:.]{3,45}$/i.test(String(ip || ""))) where.push(`client.ipAddress eq "${ip}"`);
+    if (plain(city)) where.push(`client.geographicalContext.city eq "${city}"`);
+    if (!where.length) return null;
+    const { json } = await oktaGet(logsUrl([["since", since], ["until", until], ["q", user], ["filter", SIGNINS + ` and outcome.result eq "SUCCESS" and (${where.join(" or ")})`], ["limit", "100"], ["sortOrder", "ASCENDING"]]), 0, "ask");
+    const mine = json.map(slim).filter(e => idRefs(e).some(r => localPart(r[0]) === localPart(user))), here = mine.find(e => e.ip === ip), near = mine.find(e => e.city === city && e.country === country);
+    return here ? { since: here.published, same: "address" } : near ? { since: near.published, same: "city" } : null;
+  }
+
   /* ------------------------------------------------------------ the app inventory */
   async function listApps() {
     let url = `${cfg.orgUrl}/api/v1/apps?limit=200`, pages = 0; const out = [];
@@ -225,7 +245,7 @@ function createOkta(cfg, opts = {}) {
     return out;
   }
 
-  return { readRange, searchUser, searchAppFailures, searchSignInFailures, searchSignIns, listApps, rateStatus, _pacing: { rl, gate, noteHeaders, note429, get: oktaGet } };   // _pacing: for the tests only
+  return { readRange, searchUser, searchAppFailures, searchSignInFailures, searchSignIns, searchSignInsFrom, firstSignInAt, listApps, rateStatus, _pacing: { rl, gate, noteHeaders, note429, get: oktaGet } };   // _pacing: for the tests only
 }
 
 // what may go into a search: a person's name or login as Okta's q takes it (at most 10 words of 40 characters), and an app id

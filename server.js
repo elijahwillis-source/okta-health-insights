@@ -69,7 +69,6 @@ const SYSTEM_ACTOR = { name: "sightline", role: "system", verified: true, via: "
 const alertCore = require("./public/alerts-core.js");
 // the event helpers are shared with the page and the alert checks; never redefine them here (test/security-unit.js checks)
 const { APP_ACTORS } = alertCore;
-const security = require("./security.js");   // the sweep's detection rules: password spray, success after failures (pure; tested in test/security-unit.js)
 const alertsEngine = require("./alerts").createAlerts({ dir: cfg.dataDir, log });
 const outbox = require("./outbox").createOutbox({ dir: cfg.dataDir, log, slack, record: row => audit.write({ ...row, actor: SYSTEM_ACTOR }) });      // keeps, records and sends every alert the two engines raise
 const SILENT_MS = Math.max(1, +env.SILENT_AFTER_DAYS || 7) * 864e5;
@@ -254,7 +253,9 @@ const lookups = require("./lookups.js").createLookups(okta);
 /* ------------------------------------------------- org-wide suspicious activity (a security sweep, not one person) */
 // The org-wide security scan (security-scan.js): the Overview page's "Security signals" card and Iris use this one. It costs many Okta
 // calls (each through the gate in okta.js), so it only ever starts when somebody asks for it.
-const scans = require("./security-scan.js").createScans({ failures: (days, onPage) => okta.searchSignInFailures(days, { onPage }), lookupUser: (user, since, until) => okta.searchSignIns(user, { since, until }) });
+const placeBefore = (user, place, since, until) => okta.firstSignInAt(user, place, { since, until });      // had this person signed in from there before? Iris asks it too
+const scans = require("./security-scan.js").createScans({ failures: (days, onPage) => okta.searchSignInFailures(days, { onPage }), lookupUser: (user, since, until) => okta.searchSignIns(user, { since, until }),
+  lookupAddress: (ip, since, until) => okta.searchSignInsFrom(ip, { since, until }), placeBefore });
 // Remember the last time each app was seen. Keyed by app id so renames, stray whitespace and duplicate
 // names cannot split one app in two, and kept apart from the capped event buffer so old-but-in-window
 // activity is never forgotten when MAX_EVENTS trims the oldest events.
@@ -272,7 +273,7 @@ function noteApp(e) {
 /* -------------------------------------------------------------------- iris */
 // Her instructions, her tools and the loop that talks to Claude live in iris.js (tested in test/iris-unit.js). This is all she can reach.
 const { createIris, createTools, createClaude } = require("./iris.js");
-const irisTools = createTools({ events: () => state.events, apps: () => state.apps, appsSeen: () => state.appSeen.values(), searchUser: lookups.user, searchApp: lookups.app, sweep: days => scans.run(days),
+const irisTools = createTools({ events: () => state.events, apps: () => state.apps, appsSeen: () => state.appSeen.values(), searchUser: lookups.user, searchApp: lookups.app, sweep: days => scans.run(days), placeBefore,
   googleEvents: () => google.events({}), approvals: () => policy.approvals(), supOf, osctrl, onDeviceCheck: recordDeviceCheck });
 // Every live check of a Mac is written down, by whoever asked and whichever way: the answer shows which programs someone has open
 function recordDeviceCheck({ actor, device, check, by }) { audit.write({ cat: "device", action: "device.check", actor, ip: actor && actor.ip, ua: actor && actor.ua, target: device, detail: "Looked at: " + check + (by ? ", through " + by : "") }); }

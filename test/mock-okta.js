@@ -65,9 +65,9 @@ setInterval(() => events.push(makeEvent(Date.now(), true)), 5000);   // a new ev
 // (the real one answers 400). Values are compared with their capitals, as the real one does.
 function filterOf(text) {
   const t = text.match(/"[^"]*"|[()]|[^\s()"]+/g) || []; let i = 0;
-  const values = (e, field) => { const [a, b] = field.split("."); const v = a === "eventType" ? e.eventType : a === "target" ? (e.target || []).map(x => x[b]) : (e[a] || {})[b]; return [].concat(v); };
+  const values = (e, field) => { const [a, b] = field.split("."); const v = a === "eventType" ? e.eventType : a === "client" ? (b === "ipAddress" ? (e.client || {}).ipAddress : ((e.client || {}).geographicalContext || {}).city) : a === "target" ? (e.target || []).map(x => x[b]) : (e[a] || {})[b]; return [].concat(v); };
   const one = () => { if (t[i] === "(") { i++; const f = or(); if (t[i++] !== ")") throw 0; return f; }
-    const [field, op, value] = t.slice(i, i += 3); if (!/^(eventType|(actor|target)\.(id|alternateId|type)|outcome\.result)$/.test(field) || !/^(eq|sw)$/.test(op) || !/^".*"$/.test(value)) throw 0;
+    const [field, op, value] = t.slice(i, i += 3); if (!/^(eventType|(actor|target)\.(id|alternateId|type)|outcome\.result|client\.ipAddress|client\.geographicalContext\.city)$/.test(field) || !/^(eq|sw)$/.test(op) || !/^".*"$/.test(value)) throw 0;
     const want = value.slice(1, -1); return e => values(e, field).some(v => v != null && (op === "eq" ? v === want : String(v).startsWith(want))); };
   const and = () => { const fs = [one()]; while (t[i] === "and") { i++; fs.push(one()); } return e => fs.every(f => f(e)); };
   const or = () => { const fs = [and()]; while (t[i] === "or") { i++; fs.push(and()); } return e => fs.some(f => f(e)); };

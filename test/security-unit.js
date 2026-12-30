@@ -1,6 +1,6 @@
 // Logic tests for the security sweep (password spray, success-after-failures), no servers needed.   node test/security-unit.js
 const fs = require("fs"), path = require("path");
-const { sweep, successAfterFailures, DEFAULTS } = require("../security");
+const { sweep, successAfterFailures, worstFirst, DEFAULTS } = require("../security");
 let pass = 0, fail = 0;
 const ok = (name, cond, extra) => { if (cond) { pass++; console.log("PASS  " + name); } else { fail++; console.log("FAIL  " + name + (extra ? "  (" + extra + ")" : "")); } };
 const NOW = Date.parse("2026-12-20T12:00:00Z");
@@ -95,12 +95,13 @@ const newestFirst = list => list.slice().sort((a, b) => (a.published < b.publish
   { // the same answer as reading everything about a person: 300 made-up companies, read whole and read in small bites with everything skipped that can be
     let seed = 7; const rnd = n => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) % n; }, places = [["203.0.113.1", "Austin"], ["198.51.100.2", "Lagos"], ["192.0.2.3", "Oslo"], [null, null]], differ = []; let found = 0, questions = 0, whole = 0;
     for (let run = 0; run < 300; run++) {
-      const rare = 1 + rnd(12), all = Array.from({ length: 60 + rnd(200) }, () => { const [ip, city] = places[rnd(4)], type = ["user.session.start", "user.authentication.sso", "user.authentication.auth_via_mfa", "application.provision.user.push", "user.account.update_profile"][rnd(5)];
+      const rare = 1 + rnd(12), all = Array.from({ length: 60 + rnd(200) }, () => { const [ip, city] = places[rnd(4)], type = ["user.session.start", "user.authentication.sso", "user.authentication.auth_via_mfa", "application.provision.user.push", "user.account.update_profile", "user.authentication.auth_via_AD_agent"][rnd(6)];
         return ev({ ago: rnd(run % 3 ? 40000 : 90), user: "p" + rnd(4) + "@example.com", type, ip, city, country: ip && "X", result: rnd(rare) ? ["SUCCESS", "SUCCESS", "SUCCESS", "ALLOW", "CHALLENGE"][rnd(5)] : ["FAILURE", "DENY"][rnd(2)] }); }).sort((a, b) => a.published < b.published ? -1 : 1);      // every third company does it all within 90 minutes, so many events share a moment
       const about = u => all.filter(e => e.actor.alternateId === u), signIn = e => /^user\.(session|authentication)\./.test(e.eventType), bad = newestFirst(all.filter(e => signIn(e) && /FAILURE|DENY/.test(e.outcome.result))), size = 12 + rnd(12);
-      const opts = { days: 30, maxQuestionsPerUser: 999 }, b4 = {}; for (const u of [0, 1, 2, 3].map(i => "p" + i + "@example.com")) { const p = successAfterFailures(about(u).slice().reverse()).slice(0, 3); if (p.length) b4[u] = p; }
-      const now = await sweep(bad, { ...opts, lookupUser: async (u, since) => { const list = about(u).filter(e => signIn(e) && e.published >= since); questions++; return { events: list.slice(0, size), more: list.length > size }; } });
-      whole += [0, 1, 2, 3].reduce((n, i) => n + Math.ceil(about("p" + i + "@example.com").filter(signIn).length / size), 0); const got = Object.fromEntries(now.possibleCompromisedAccounts.map(c => [c.user, c.patterns])), sorted = o => JSON.stringify(Object.entries(o).sort());
+      const opts = { days: 30, maxQuestionsPerUser: 999 }, b4 = {}; for (const u of [0, 1, 2, 3].map(i => "p" + i + "@example.com")) { const p = worstFirst(successAfterFailures(about(u).slice().reverse()), 3); if (p.length) b4[u] = p; }
+      const placeBefore = async (u, at, since, until) => { const e = about(u).find(e => signIn(e) && e.outcome.result === "SUCCESS" && e.published < until && e.ip === at.ip); return e ? { since: e.published, same: "address" } : null; };
+      const now = await sweep(bad, { ...opts, placeBefore, lookupUser: async (u, since) => { const list = about(u).filter(e => signIn(e) && e.published >= since); questions++; return { events: list.slice(0, size), more: list.length > size }; } });
+      whole += [0, 1, 2, 3].reduce((n, i) => n + Math.ceil(about("p" + i + "@example.com").filter(signIn).length / size), 0); const got = Object.fromEntries(now.possibleCompromisedAccounts.map(c => [c.user, c.patterns])), sorted = o => JSON.stringify(Object.entries(o).sort(), (k, v) => (k === "since" ? "some time" : v));      // since when someone had been there: the short way may only know a later day
       found += Object.keys(b4).length; if (sorted(b4) !== sorted(got)) differ.push(run);
     }
     ok("skipping finds exactly what reading everything finds (300 made-up companies)", found > 300 && !differ.length, found + " found, different in " + differ.length + ": " + differ.slice(0, 5)); ok("... with fewer questions", questions < whole * .9, questions + " instead of " + whole); }
@@ -121,8 +122,80 @@ const newestFirst = list => list.slice().sort((a, b) => (a.published < b.publish
   { const run = []; for (let k = 0; k < 5; k++) run.push(ev({ ago: 100 - k * 10, ip: "1.1.1.1", city: "A" }), ev({ ago: 95 - k * 10, result: "SUCCESS", ip: "2.2.2." + k, city: "B" + k }));
     const r = await sweep([ev({ user: "x@example.com" })], { lookupUser: async () => ({ events: run }), days: 30 });
     ok("at most " + DEFAULTS.maxPatternsPerUser + " patterns per account", r.possibleCompromisedAccounts[0].patterns.length === DEFAULTS.maxPatternsPerUser); }
+
+  console.log("\n--- one wrong password is one attempt, also when Okta writes it down twice ---");
+  // Active Directory checks the password: Okta logs what AD said (by the system, about the person) and, a moment later, the failed sign-in
+  const viaAD = e => ({ ...ev(), id: "ad" + e.id, published: new Date(Date.parse(e.published) - 40).toISOString(), eventType: "user.authentication.auth_via_AD_agent", ip: e.ip, city: e.city, country: e.country, outcome: e.outcome,
+    actor: { type: "SystemPrincipal", id: "0006", alternateId: "system@okta.com" }, target: [{ type: "AppUser", alternateId: e.actor.alternateId.replace("example.com", "example.int") }] });
+  { const three = sprayFrom("203.0.113.77", 3), r = await sweep([...three, ...three.map(viaAD)], { lookupUser: none });
+    ok("three people who mistype at the office are three accounts, not six: no attack", r.passwordSprayIndicators.length === 0, JSON.stringify(r.passwordSprayIndicators));
+    const five = sprayFrom("203.0.113.77", 5, 2), s = (await sweep([...five, ...five.map(viaAD)], { lookupUser: none })).passwordSprayIndicators[0];
+    ok("... and a real one is counted right", s.distinctAccountsTargeted === 5 && s.totalFailures === 10, JSON.stringify(s));
+    const f = [ev({ ago: 9, ip: "1.1.1.1" }), ev({ ago: 8, ip: "1.1.1.1" })], p = successAfterFailures(newestFirst([...f, ...f.map(viaAD), ev({ ago: 2, result: "SUCCESS", ip: "2.2.2.2", city: "Lagos" })]));
+    ok("... the same for one person's failed attempts", p.length === 1 && p[0].failedAttempts === 2, JSON.stringify(p));
+    ok("a failure that only AD wrote down still counts", (await sweep(sprayFrom("203.0.113.77", 4).map(viaAD), { lookupUser: none })).passwordSprayIndicators.length === 1); }
+
+  console.log("\n--- whose address is it? ---");
+  const good = (ip, users, ago) => users.map((u, i) => ev({ ip, user: u, ago: ago + i, result: "SUCCESS" })), staff = n => Array.from({ length: n }, (_, i) => "staff" + i + "@example.com"), oldest = l => l.slice().sort((a, b) => (a.published < b.published ? -1 : 1));
+  const at = map => async ip => ({ events: oldest(map[ip] || []), more: false });
+  { // an office: 23 people mistype in a week, 150 sign in there all the time. Blocking it would lock everybody out
+    const bad = staff(23).map((u, i) => ev({ ip: "192.0.2.50", user: u, ago: 3000 - i })), asked = [], r = await sweep(bad, { lookupUser: none, lookupAddress: async (ip, since) => { asked.push([ip, since]); return { events: oldest([...good("192.0.2.50", staff(150), 4000), ...good("192.0.2.50", staff(150), 100)]), more: true }; } }), s = r.passwordSprayIndicators[0];
+    ok("an address where many of our own people sign in is still shown, as probably ours", r.passwordSprayIndicators.length === 1 && s.probablyOurs === true && s.signedIn.people === 150 && s.signedIn.atLeast === true, JSON.stringify(s));
+    ok("... it asks once per address, from two weeks before the first failure there", asked.length === 1 && asked[0][1] === new Date(NOW - 3000 * 60000 - DEFAULTS.daysBefore * 864e5).toISOString(), JSON.stringify(asked));
+    ok("... and nobody 'got in' there", !s.gotIn.length && r.addressesToCheck === 1 && r.addressesChecked === 1 && r.addressesNotChecked === 0); }
+  { const bad = sprayFrom("203.0.113.77", 30), r = await sweep(bad, { lookupUser: none, lookupAddress: at({}) }), s = r.passwordSprayIndicators[0];
+    ok("an address nobody of ours uses is an attack", s.probablyOurs === false && s.signedIn.people === 0 && !s.gotIn.length, JSON.stringify(s));
+    const in2 = (await sweep(bad, { lookupUser: none, lookupAddress: at({ "203.0.113.77": good("203.0.113.77", ["user3@example.com", "user9@example.com"], 100) }) })).passwordSprayIndicators[0];
+    ok("an attack that got into two accounts names them, and is never called ours", in2.probablyOurs === false && in2.gotIn.join() === "user9@example.com,user3@example.com", JSON.stringify(in2));
+    const most = (await sweep(sprayFrom("203.0.113.77", 6), { lookupUser: none, lookupAddress: at({ "203.0.113.77": good("203.0.113.77", staff(5).map((_, i) => "user" + i + "@example.com"), 100) }) })).passwordSprayIndicators[0];
+    ok("... not even when it got into most of them: nobody had signed in there before it began", most.probablyOurs === false && most.gotIn.length === 5, JSON.stringify(most));
+    const busy = (await sweep(sprayFrom("203.0.113.77", 6), { lookupUser: none, lookupAddress: async () => ({ events: good("203.0.113.77", staff(5).map((_, i) => "user" + i + "@example.com"), 100), more: true }) })).passwordSprayIndicators[0];
+    ok("... nor because they are very busy in there", busy.probablyOurs === false, JSON.stringify(busy));
+    const vpn = (await sweep(sprayFrom("203.0.113.77", 90), { lookupUser: none, lookupAddress: at({ "203.0.113.77": good("203.0.113.77", staff(3), 5000) }) })).passwordSprayIndicators[0];
+    ok("three of ours behind a public VPN do not excuse an attack on ninety accounts from there", vpn.probablyOurs === false && vpn.signedIn.people === 3, JSON.stringify(vpn)); }
+  { const bad = [...sprayFrom("203.0.113.77", 9), ...staff(20).map((u, i) => ev({ ip: "192.0.2.50", user: u, ago: 3000 - i })), ...sprayFrom("198.51.100.9", 5)];
+    const r = await sweep(bad, { lookupUser: none, lookupAddress: async ip => { if (ip === "198.51.100.9") throw new Error("429"); return at({ "192.0.2.50": good("192.0.2.50", staff(40), 4000) })(ip); } });
+    ok("attacks come first, our own addresses last, however wide", r.passwordSprayIndicators.map(s => s.ip).join() === "203.0.113.77,198.51.100.9,192.0.2.50", r.passwordSprayIndicators.map(s => s.ip).join());
+    ok("an address that could not be checked is not called ours, and is counted", r.passwordSprayIndicators[1].notChecked === true && !r.passwordSprayIndicators[1].probablyOurs && r.addressesNotChecked === 1);
+    const many = []; for (let k = 0; k < 12; k++) many.push(...staff(30).map((u, i) => ev({ ip: "192.0.2." + k, user: u, ago: 3000 - i }))); many.push(...sprayFrom("203.0.113.77", 4));
+    const m = await sweep(many, { lookupUser: none, lookupAddress: async ip => (ip[0] === "1" ? { events: oldest(good(ip, staff(40), 4000)), more: false } : { events: [], more: false }) });
+    ok("a company with many offices: they never push an attack off the list, and what is not listed is counted", m.passwordSprayIndicators[0].ip === "203.0.113.77" && m.passwordSprayIndicators.length === 1 + DEFAULTS.maxOurs && m.addressesNotListed === 12 - DEFAULTS.maxOurs, m.passwordSprayIndicators.map(s => s.ip).join() + " " + m.addressesNotListed); }
+  { const cut = (await sweep(sprayFrom("203.0.113.77", 30), { lookupUser: none, lookupAddress: async () => ({ events: good("203.0.113.77", ["robot@example.com"], 5000), more: true }) })), s = cut.passwordSprayIndicators[0];
+    ok("an address with more sign-ins than could be read: 'nobody got in' is not known, so it does not say so", s.notChecked === true && !s.probablyOurs && cut.addressesNotChecked === 1, JSON.stringify(s));
+    const many = []; for (let k = 0; k < DEFAULTS.maxAddressesToCheck + 3; k++) many.push(...sprayFrom("192.0.2." + k, 30 - k)); let n = 0;
+    const r = await sweep(many, { lookupUser: none, maxSprays: 99, lookupAddress: async () => { n++; return { events: [], more: false }; } }), left = r.passwordSprayIndicators.slice(-3);
+    ok("more addresses than may be asked about: the rest are marked as not checked, and counted", n === DEFAULTS.maxAddressesToCheck && left.every(s => s.notChecked === true && s.signedIn === null) && r.addressesNotChecked === 3 && r.addressesToCheck === n + 3 && r.addressesChecked === n + 3, JSON.stringify([n, r.addressesNotChecked, r.addressesToCheck])); }
+
+  console.log("\n--- names Okta does not know ---");
+  { const ghost = e => ({ ...e, actor: { ...e.actor, id: "unknown", displayName: "unknown" } }), asked = [], r = await sweep([...sprayFrom("203.0.113.77", 40).map(ghost), ev({ user: "sam@example.com" }), ghost(ev({ user: "jo@example.com" })), ev({ user: "jo@example.com" })], { lookupUser: async u => { asked.push(u); return { events: [] }; } });
+    ok("an attack says how many of its names do not exist here", r.passwordSprayIndicators[0].distinctAccountsTargeted === 40 && r.passwordSprayIndicators[0].unknownNames === 40, JSON.stringify(r.passwordSprayIndicators[0]));
+    ok("nobody can break into an account that does not exist: the places go to real ones", asked.sort().join() === "jo@example.com,sam@example.com" && r.accountsToCheck === 2, asked.join()); }
+
+  console.log("\n--- had this person been there before? ---");
+  { // mistyped on the phone, locked out, then in from home as every day
+    const fails = [ev({ ago: 1300, ip: "198.51.100.30", city: "Irving" }), ev({ ago: 1299, ip: "198.51.100.30", city: "Irving" })], home = { ip: "203.0.113.10", city: "Austin" }, after = ev({ ago: 60, result: "SUCCESS", ...home });
+    const whole = successAfterFailures(newestFirst([ev({ ago: 9000, result: "SUCCESS", ...home }), ...fails, after]))[0];
+    ok("a success from where they always sign in is marked: used before, and since when", whole.usedBefore && whole.usedBefore.same === "address" && whole.usedBefore.since === new Date(NOW - 9000 * 60000).toISOString() && whole.failedSince === fails[0].published, JSON.stringify(whole));
+    ok("... from another address in the same city: marked as the city", successAfterFailures(newestFirst([ev({ ago: 9000, result: "SUCCESS", ip: "203.0.113.99", city: "Austin" }), ...fails, after]))[0].usedBefore.same === "city");
+    ok("... never been there: not marked", successAfterFailures(newestFirst([ev({ ago: 9000, result: "SUCCESS", ip: "192.0.2.1", city: "Oslo" }), ...fails, after]))[0].usedBefore === null);
+    const asked = [], lookupUser = async () => ({ events: [...fails, after], more: false }), r = await sweep(fails, { lookupUser, placeBefore: async (...a) => { asked.push(a); return { since: "2026-12-01T00:00:00.000Z", same: "address" }; } }), a = r.possibleCompromisedAccounts[0];
+    ok("the scan starts at the first failure, so it asks about the time before", asked.length === 1 && asked[0][0] === "jordan@example.com" && asked[0][1].ip === home.ip && asked[0][1].city === "Austin" && asked[0][3] === fails[0].published && asked[0][2] < asked[0][3], JSON.stringify(asked));
+    ok("... and then the account is still shown, as probably harmless", a.probablyHarmless === true && a.patterns[0].usedBefore.since === "2026-12-01T00:00:00.000Z", JSON.stringify(a));
+    const b = (await sweep(fails, { lookupUser, placeBefore: async () => null })).possibleCompromisedAccounts[0]; ok("never been there before: not harmless", b.probablyHarmless === false && b.patterns[0].usedBefore === null);
+    const c = (await sweep(fails, { lookupUser, placeBefore: async () => { throw new Error("429"); } })).possibleCompromisedAccounts[0]; ok("nobody could tell: not harmless either, and it says that it is not known", c.probablyHarmless === false && c.patterns[0].notChecked === true, JSON.stringify(c)); }
+  { // whoever got in once does not make the place a usual one
+    const x = { ip: "198.51.100.23", city: "Lagos" }, run = [ev({ ago: 90 }), ev({ ago: 80, result: "SUCCESS", ...x }), ev({ ago: 70, result: "SUCCESS", ...x }), ev({ ago: 60 }), ev({ ago: 50, result: "SUCCESS", ip: "198.51.100.24", city: "Lagos" })], p = successAfterFailures(newestFirst(run));
+    ok("a thief who comes back is flagged again, also from the next address in the same city", p.length === 2 && p.every(f => f.usedBefore === null), JSON.stringify(p));
+    let n = 0; const s = (await sweep([run[0], run[3]], { lookupUser: async () => ({ events: run, more: false }), placeBefore: async () => { n++; return null; } })).possibleCompromisedAccounts[0]; ok("... in the scan too, with one question", !s.probablyHarmless && s.patterns.length === 2 && n === 1, n); }
+  { // harmless ones must not use up the places of a real one that comes later
+    const run = []; for (let k = 0; k < 6; k++) run.push(ev({ ago: 1000 - k * 10, ip: "1.1.1.1", city: "A" }), ev({ ago: 995 - k * 10, result: "SUCCESS", ip: "203.0.113.10" })); run.push(ev({ ago: 20, ip: "1.1.1.1", city: "A" }), ev({ ago: 10, result: "SUCCESS", ip: "2.2.2.2", city: "Lagos" }));
+    const a = (await sweep([run[0]], { lookupUser: async () => ({ events: run, more: false }), placeBefore: async (u, p) => (p.city === "Austin" ? { since: "2026-12-01T00:00:00.000Z", same: "address" } : null) })).possibleCompromisedAccounts[0];
+    ok("six times home and once Lagos: Lagos comes first and the account is not harmless", a.probablyHarmless === false && a.patterns.length === 3 && a.patterns[0].succeededFrom.city === "Lagos", JSON.stringify(a.patterns.map(p => p.succeededFrom.city)));
+    const two = await sweep([ev({ user: "a@example.com", ago: 9 }), ev({ user: "a@example.com", ago: 8 }), ev({ user: "b@example.com", ago: 9 })], { lookupUser: async u => ({ events: [ev({ user: u, ago: 9, ip: "1.1.1.1" }), ev({ user: u, ago: 5, result: "SUCCESS", ip: "2.2.2.2", city: "Lagos" })], more: false }), placeBefore: async u => (u[0] === "a" ? { since: "2026-12-01T00:00:00.000Z", same: "city" } : null) });
+    ok("accounts that need a look come before the harmless ones", two.possibleCompromisedAccounts.map(c => c.user[0] + c.probablyHarmless).join() === "bfalse,atrue"); }
+
   ok("events that are not sign-ins never count toward either pattern", JSON.stringify(await sweep(sprayFrom("203.0.113.77", 6).map(e => Object.assign(e, { eventType: "application.provision.user.push" })), { lookupUser: async () => { throw new Error("should not be asked"); }, days: 30 })) ===
-    JSON.stringify({ passwordSprayIndicators: [], possibleCompromisedAccounts: [], accountsToCheck: 0, accountsChecked: 0, accountsNotChecked: 0 }));
+    JSON.stringify({ passwordSprayIndicators: [], addressesToCheck: 0, addressesChecked: 0, addressesNotChecked: 0, addressesNotListed: 0, possibleCompromisedAccounts: [], accountsToCheck: 0, accountsChecked: 0, accountsNotChecked: 0 }));
   ok("the sweep needs a lookupUser function", await sweep([], {}).then(() => false, () => true));
 
   console.log("\n--- one copy of the event helpers ---");

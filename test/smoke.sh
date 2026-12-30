@@ -69,6 +69,12 @@ inj type=user.session.start result=FAILURE reason=INVALID_CREDENTIALS user=spray
 # ... and for the sweep someone who failed so often that they are among the accounts it looks at, whatever the made-up events do
 inj type=user.session.start result=FAILURE reason=INVALID_CREDENTIALS user=stolen@example.com n=60 country=Russia region=Moscow city=Moscow ip=198.51.100.8 minutesAgo=9
 inj type=user.session.start result=SUCCESS user=stolen@example.com country=US region=Texas city=Austin ip=203.0.113.10 minutesAgo=4
+# ... and what looks the same but is normal: an office where people sign in and some mistype, and someone who mistypes on the way and then is back home
+inj type=user.session.start result=SUCCESS user=staff@example.com distinct=1 n=6 country=UK region=Leeds city=Leeds ip=192.0.2.50 minutesAgo=40
+inj type=user.session.start result=FAILURE reason=INVALID_CREDENTIALS user=staff@example.com distinct=1 n=5 country=UK region=Leeds city=Leeds ip=192.0.2.50 minutesAgo=12
+inj type=user.session.start result=SUCCESS user=traveller@example.com country=US region=Ohio city=Dayton ip=203.0.113.44 minutesAgo=50
+inj type=user.session.start result=FAILURE reason=INVALID_CREDENTIALS user=traveller@example.com n=55 country=US region=Texas city=Irving ip=198.51.100.30 minutesAgo=9
+inj type=user.session.start result=SUCCESS user=traveller@example.com country=US region=Ohio city=Dayton ip=203.0.113.44 minutesAgo=4
 R2=$(curl -s $A -XPOST localhost:8099/api/chat -H 'content-type: application/json' \
   -d '{"messages":[{"role":"user","content":"lookup-user please"}],"summary":{},"windowMs":604800000}')
 check "assistant can search a user live"   "totalAboutThisPerson" "$R2"
@@ -79,6 +85,8 @@ SEC=$(curl -s $A "localhost:8099/api/security/suspicious-activity?days=7")
 check "org-wide security sweep finds the password-spray IP" "198.51.100.66" "$SEC"
 check "...naming how many distinct accounts it targeted" "distinctAccountsTargeted" "$SEC"
 check "...and the account that was failed at in Moscow and then got in from Austin" true "$(echo "$SEC" | jq_ 'j.possibleCompromisedAccounts.some(x=>x.user==="stolen@example.com"&&x.patterns[0].failedAttempts===60&&x.patterns[0].succeededFrom.city==="Austin")')"
+check "...an address where our own people sign in is marked as ours, and the attacker is not" "true,6,false,0" "$(echo "$SEC" | jq_ '(o=>(a=>[o.probablyOurs,o.signedIn.people,a.probablyOurs,a.signedIn.people].join())(j.passwordSprayIndicators.find(x=>x.ip==="198.51.100.66")))(j.passwordSprayIndicators.find(x=>x.ip==="192.0.2.50"))')"
+check "...who came back to where they had been before is probably harmless, the stolen account is not" "true,address,false" "$(echo "$SEC" | jq_ '(h=>[h.probablyHarmless,h.patterns[0].usedBefore.same,j.possibleCompromisedAccounts.find(x=>x.user==="stolen@example.com").probablyHarmless].join())(j.possibleCompromisedAccounts.find(x=>x.user==="traveller@example.com"))')"
 check "...from sign-ins only, everything read, every account checked" "done,true,false,0" "$(echo "$SEC" | jq_ '[j.state,j.failuresAndDeniesScanned>0&&j.failuresAndDeniesScanned<400,j.truncatedByLimit,j.accountsNotChecked].join()')"
 check "the page's scan: looking does not start one" none "$(curl -s $A "localhost:8099/api/security/scan?days=90" | jq_ 'j.state')"
 check "...starting one answers at once" running "$(curl -s $A -XPOST localhost:8099/api/security/scan -H 'content-type: application/json' -d '{"days":90}' | jq_ 'j.state')"

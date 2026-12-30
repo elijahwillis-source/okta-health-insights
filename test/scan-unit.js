@@ -14,6 +14,7 @@ const spray = n => Array.from({ length: n }, (_, i) => ev({ user: "s" + i + "@ex
 function world(o = {}) {
   const w = { now: NOW, asked: [], from: {}, people: {}, page: null, end: null, fail: null };
   w.scans = createScans({ now: () => w.now, lookupUser: (user, since, until) => { w.asked.push(user); w.from[user] = since + " to " + until; return o.hold ? new Promise((res, rej) => { w.people[user] = { res, rej }; }) : Promise.resolve({ events: (o.person || (() => []))(user), more: false }); },
+    lookupAddress: async (ip, since, until) => { (w.places = w.places || []).push([ip, since, until]); if (o.noAddress) throw new Error("429"); return { events: (o.address || (() => []))(ip), more: false }; }, placeBefore: async (...a) => { w.before = a; return o.before || null; },
     failures: (days, onPage) => { w.asked.push("failures " + days); if (!o.hold) return Promise.resolve({ since: at(days * 1440), truncated: !!o.cut, events: o.events || [] });
       return new Promise((res, rej) => { w.page = events => onPage({ events }); w.end = (events, truncated) => res({ since: at(days * 1440), events, truncated: !!truncated }); w.fail = m => rej(new Error(m)); }); } });
   return w;
@@ -46,6 +47,14 @@ const read = w => w.asked.filter(x => /^failures/.test(x)).length;
     ok("an account that could not be checked: says how many, and does not call the rest nothing found in this window", n.accountsNotChecked === 1 && /1 of the 3 accounts/.test(n.note) && !/in this window/.test(n.note), n.note);
     const f = await world({ cut: true, events: spray(5) }).scans.run(30); ok("... also when something was found: it may not be all", f.passwordSprayIndicators.length === 1 && /back to/.test(f.note) && !/^Nothing/.test(f.note), f.note);
     const g = await world({ events: spray(5) }).scans.run(30); ok("something found and everything read: nothing to add", g.passwordSprayIndicators.length === 1 && g.note === undefined, g.note); }
+  { // what is normal: an office, and someone who is at home
+    const office = () => spray(5).map((e, i) => ({ ...e, id: "o" + i, published: at(5000 + i), outcome: { result: "SUCCESS" } })), only = await world({ events: spray(5), address: office }).scans.run(30);
+    ok("only an office: shown as ours, and the note says that nothing else was found", only.passwordSprayIndicators[0].probablyOurs === true && /^Nothing matching either pattern in this window, apart from what is marked as probably harmless/.test(only.note), only);
+    const w = world({ events: spray(1), person: stolen, before: { since: at(20000), same: "city" } }), h = await w.scans.run(30); ok("only someone back at home: the same", h.possibleCompromisedAccounts[0].probablyHarmless === true && /apart from/.test(h.note), h);
+    ok("... asked about the month before the first failure", w.before[0] === "s0@example.com" && w.before[3] === at(30) && w.before[2] === at(30 + 30 * 1440), w.before);
+    const x = world({ events: spray(5) }); await x.scans.run(90); ok("an address is asked about from two weeks before, up to the moment the scan began", x.places.length === 1 && x.places[0][1] === at(34 + 14 * 1440) && x.places[0][2] === at(0), x.places);
+    const old = spray(5).map(e => ({ ...e, published: at(89 * 1440) })), y = world({ events: old }); await y.scans.run(90); ok("... never from before Okta's 90 days", y.places[0][1] === at(90 * 1440), y.places);
+    const u = await world({ events: spray(5), noAddress: true }).scans.run(30); ok("an address nobody could check: says so, and it is not called ours", u.addressesNotChecked === 1 && !u.passwordSprayIndicators[0].probablyOurs && /1 of the 1 addresses it is not known/.test(u.note), u.note); }
   { const w = world({ hold: true }), s = w.scans, err = s.run(30).then(() => null, e => e); w.page(spray(5)); w.fail("Okta 500: boom"); const e = await err, v = s.look(30);
     ok("Okta does not answer: whoever waited hears why (502)", e && e.status === 502 && /^Okta lookup failed: Okta 500: boom/.test(e.message), e && e.message);
     ok("... the page too, and it keeps what was already found", v.state === "failed" && /boom/.test(v.error) && v.passwordSprayIndicators.length === 1 && !v.note, v);
