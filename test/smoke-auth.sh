@@ -79,6 +79,7 @@ check "a user cannot change location rules (403)"                      403 "$(co
 check "a user cannot try a location rule (403)"                        403 "$(code -b $J/user -X POST -H "$H" -d '{"rule":'"$GR"'}' $U/api/geo/preview)"
 check "a user cannot see the Slack settings, the manifest or send a test (403)" 403403403 "$(code -b $J/user $U/api/slack)$(code -b $J/user $U/api/slack/manifest)$(code -b $J/user -X POST -H "$H" $U/api/slack/test)"
 check "a user cannot read Security's Slack rules, check an app or change the rules (403)" 403403403 "$(code -b $J/user $U/api/slack-apps)$(code -b $J/user -X POST -H "$H" -d '{}' $U/api/slack-apps/check)$(code -b $J/user -X PUT -H "$H" -d '{"text":"x","from":"version 1"}' $U/api/policy/slack-rules)"
+check "... nor have a waiting Slack request checked again (403)"      403 "$(code -b $J/user -X POST -H "$H" -d '{"id":"Ar1"}' $U/api/slack-apps/requests/check)"
 check "an admin can read them"                                         '"configured":false' "$(curl -s -b $J/admin $U/api/slack-apps)"
 check "an admin can try a location rule"                               200 "$(code -b $J/admin -X POST -H "$H" -d '{"rule":'"$GR"'}' $U/api/geo/preview)"
 check "an admin can read the Slack settings, which never include a token" '"configured":false' "$(curl -s -b $J/admin $U/api/slack)"
@@ -150,7 +151,7 @@ check "... separate from the policy store's own history file"      false "$([ \"
 check "the policy's own log still works"                             true "$(curl -s -b $J/owner $U/api/policy/audit | jq_ 'j.rows.length>0')"
 
 echo "--- surviving a redeploy, and timing out ---"
-signin $J/keep keep@x.test "Kay Keep" sightline-users >/dev/null; kill ${PIDS[-1]}; sleep 4; start 8060 $D1
+signin $J/keep keep@x.test "Kay Keep" sightline-users >/dev/null; kill ${PIDS[${#PIDS[@]}-1]}; sleep 4; start 8060 $D1
 check "after a restart the same session still works (nobody is signed out by a redeploy)" '"email":"keep@x.test"' "$(me $J/keep)"
 start 8062 $D2 SESSION_IDLE_SECONDS=2 AUDIT_STDOUT=false; U2=localhost:8062; curl -s "$M/_user?email=idle@x.test&name=Idle&groups=sightline-users" >/dev/null; rm -f $J/idle; curl -s -L -c $J/idle -b $J/idle -o /dev/null $U2/login
 check "an idle session works at first"                               200 "$(code -b $J/idle $U2/api/me)"; sleep 3.5

@@ -6,7 +6,7 @@
  *   scopesIn(text)          the permissions in whatever someone pasted (a list, a manifest, an install link, a message) -> { scopes: [{ scope, as }] }
  *   checkScopes(list, std)  each permission with its group and a light: green (lowest group), yellow, red (normally refused), unknown (not in the document). Strictest first
  *   decide(...)             the verdict, from those lights and what Iris said about the use
- *   createAppCheck({ standard, judge, record })   { check(form, actor) }: the whole thing. The page and Iris's chat both use it, so they cannot disagree
+ *   createAppCheck({ standard, judge, record })   { check(form, actor) }: the whole thing. The page, Iris's chat and the requests that come from Slack (slack-requests.js) use it, so they cannot disagree
  *
  * WHO DECIDES WHAT: the light of a permission comes from Security's document and nothing else, so the same app always gets the same light. Iris only judges
  * what the app is FOR (is that something Security never allows?) and says what to change. A rule she names must exist in the document. What nobody could
@@ -133,7 +133,7 @@ const VERDICTS = {
   no:     { light: "red",    title: "Won\u2019t pass", say: "Its use is on Security\u2019s list of things that are never allowed." }
 };
 const plain = s => String(s).toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
-function decide({ scopes, never, review }) {
+function decide({ scopes, never, review, unstated }) {
   const breaks = [], unsure = [];
   for (const b of review ? review.breaks : []) {
     const said = plain(b.rule), rule = said.length > 5 && never.find(x => plain(x.name) === said || plain(x.name).includes(said) || said.includes(plain(x.name)));
@@ -142,6 +142,7 @@ function decide({ scopes, never, review }) {
   }
   const lost = scopes.filter(s => s.light === "unknown").map(s => s.scope);
   if (lost.length) unsure.push("Security\u2019s document does not mention " + lost.join(", ") + ".");
+  if (unstated) unsure.push("The request does not say what the app is for.");
   if (!review) unsure.push("What the app is for could not be checked, only its permissions.");
   const has = light => scopes.some(s => s.light === light), fix = review && review.toFix.length;
   const verdict = breaks.length ? "no" : has("red") ? "other" : unsure.length ? "ask" : fix ? "change" : has("yellow") ? "review" : "ok";
@@ -152,18 +153,19 @@ function decide({ scopes, never, review }) {
 // a token or a secret somebody pasted by accident stays here
 const noSecrets = s => s.replace(/\bxox[a-z](?:\.xox[a-z])?-[\w-]+|\bxapp-[\w-]+|\b[0-9a-f]{32,}\b/gi, "[removed]");
 function createAppCheck({ standard, judge, record = () => {} }) {
-  async function check(form, actor) {
+  // fromSlack: { scopes: [{ scope, as }], unstated } when the request came from Slack itself (slack-requests.js), so its list is exact. Never taken from a form.
+  async function check(form, actor, fromSlack) {
     form = form || {};
     const saved = standard(); if (!saved) throw problem(409, "Add Security\u2019s rules first: Integrations, then Slack app requests.");
-    const app = noSecrets(oneLine(form.name, 120)), purpose = noSecrets(String(form.purpose == null ? "" : form.purpose).trim()).slice(0, 3000), pasted = String(form.permissions == null ? "" : form.permissions);
+    const app = noSecrets(oneLine(form.name, 120)), purpose = noSecrets(String(form.purpose == null ? "" : form.purpose).trim()).slice(0, 3000), pasted = fromSlack ? fromSlack.scopes.map(s => s.scope + (s.as ? " (" + s.as + ")" : "")).join(", ") : String(form.permissions == null ? "" : form.permissions);
     if (!app) throw problem(400, "Which app is it? Fill in its name.");
     if (purpose.length < 10) throw problem(400, "Say what the app is for, in a sentence. Without that nobody can tell whether it is allowed.");
-    const wants = scopesIn(pasted).scopes; if (!wants.length) throw problem(400, "I found no Slack permissions in that text. They look like chat:write or channels:history. Paste the list, the app\u2019s manifest, or its install link.");
+    const wants = fromSlack ? fromSlack.scopes : scopesIn(pasted).scopes; if (!wants.length) throw problem(400, "I found no Slack permissions in that text. They look like chat:write or channels:history. Paste the list, the app\u2019s manifest, or its install link.");
     const std = readStandard(saved.text), scopes = checkScopes(wants, std);
     let review = null, irisProblem = null;
     try { review = await judge({ app, purpose, pasted: noSecrets(pasted).slice(0, 6000), scopes, never: std.never, standard: saved.text }); }
     catch (err) { irisProblem = String(err.message || err).slice(0, 200); }
-    const d = decide({ scopes, never: std.never, review }), top = scopes.filter(s => s.tier !== null).reduce((a, s) => (a === null || s.tier > a ? s.tier : a), null), group = std.tiers.find(t => t.n === top);
+    const d = decide({ scopes, never: std.never, review, unstated: !!(fromSlack && fromSlack.unstated) }), top = scopes.filter(s => s.tier !== null).reduce((a, s) => (a === null || s.tier > a ? s.tier : a), null), group = std.tiers.find(t => t.n === top);
     record({ app, verdict: d.verdict, title: d.title, scopes: scopes.map(s => s.scope), actor });
     return { app, ...d, scopes, group: group ? group.name : null, needs: group ? group.needs : [], whatItIs: review ? review.whatItIs : "", knownFrom: review ? review.knownFrom : null, summary: review ? review.summary : "",
       toFix: review ? review.toFix : [], otherWay: review ? review.otherWay : [], irisProblem, rules: { from: saved.from, savedBy: saved.savedBy, savedAt: saved.savedAt } };

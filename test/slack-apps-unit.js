@@ -99,6 +99,15 @@ const names = r => r.scopes.map(s => s.scope).join(" ");
   { await make().check(Object.assign({}, form, { purpose: "x".repeat(9000), permissions: "chat:write\n" + "y ".repeat(9000) }), actor); const q = asked[asked.length - 1];
     ok("very long texts are cut", q.purpose.length <= 3000 && q.pasted.length <= 6000); }
 
+  console.log("--- a request that came from Slack itself ---");
+  { const seen = [], c = createAppCheck({ standard: () => ({ text: std.text, from: "v1", savedBy: "Dana", savedAt: "2026-12-01" }), judge: async q => { seen.push(q); return { whatItIs: "x", knownFrom: "request", summary: "", breaks: [], toFix: [], otherWay: [] }; } });
+    const f = { name: "Bell", purpose: "Posts a line when a build fails." }, r = await c.check(f, {}, { scopes: [{ scope: "chat:write", as: "bot" }, { scope: "identity.basic", as: "user" }] });
+    ok("its list of permissions is taken as it is, nothing is lost on the way", names(r) === "identity.basic chat:write" && r.scopes[0].light === "unknown" && r.scopes[0].as === "user" && r.verdict === "ask", r.scopes);
+    ok("... and Iris sees the same list", /chat:write/.test(seen[0].pasted) && /identity\.basic/.test(seen[0].pasted), seen[0].pasted);
+    const u = await c.check(f, {}, { scopes: [{ scope: "chat:write", as: "bot" }], unstated: true }); ok("nobody said what it is for: never good to approve", u.verdict === "ask" && /does not say what the app is for/.test(u.unsure.join(" ")), u);
+    const e = await thrown(() => c.check(f, {}, { scopes: [] })); ok("no permissions at all: not a yes", e && e.status === 400, e && e.message);
+    const w = await c.check({ ...f, permissions: "chat:write", scopes: [{ scope: "commands" }], unstated: true }, {}); ok("someone who pastes an app cannot slip these in", names(w) === "chat:write" && w.verdict === "ok", w.verdict); }
+
   console.log("\n" + pass + " passed, " + fail + " failed");
   process.exit(fail ? 1 : 0);
 })();

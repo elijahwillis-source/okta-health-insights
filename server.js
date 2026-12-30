@@ -283,6 +283,8 @@ async function checkSlackApp(form, actor) {
   if ((auth.enabled || auth.misconfigured) && !auth.roleAtLeast(actor, "admin")) return { error: "Only admins can check Slack apps." };
   return appChecks.check(form, actor);
 }
+// The requests that wait in Slack come in by themselves and are held against the same rules. Read-only: it cannot approve or refuse anything
+const slackRequests = require("./slack-requests.js").createRequests({ env, dir: cfg.dataDir, log, standard: () => policy.slackStandard(), check: appChecks.check, by: SYSTEM_ACTOR });
 // Every live check of a Mac is written down, by whoever asked and whichever way: the answer shows which programs someone has open
 function recordDeviceCheck({ actor, device, check, by }) { audit.write({ cat: "device", action: "device.check", actor, ip: actor && actor.ip, ua: actor && actor.ua, target: device, detail: "Looked at: " + check + (by ? ", through " + by : "") }); }
 const iris = createIris({ claude: createClaude({ key: cfg.anthropicKey, url: cfg.anthropicUrl, model: cfg.model, log }), tools: irisTools, log });
@@ -564,7 +566,13 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === "/api/slack-apps" && req.method === "GET") {
       if (!auth.roleAtLeast(who, "admin")) return forbid("admin");
       const s = policy.slackStandard(), r = s && readStandard(s.text);
-      return send(req, res, 200, s ? { configured: true, from: s.from, savedBy: s.savedBy, savedAt: s.savedAt, tiers: r.tiers.map(t => ({ name: t.name, refused: t.refused, permissions: t.scopes.length })), never: r.never.map(x => x.name), problems: r.problems } : { configured: false });
+      const requests = slackRequests.look();
+      return send(req, res, 200, s ? { configured: true, requests, from: s.from, savedBy: s.savedBy, savedAt: s.savedAt, tiers: r.tiers.map(t => ({ name: t.name, refused: t.refused, permissions: t.scopes.length })), never: r.never.map(x => x.name), problems: r.problems } : { configured: false, requests });
+    }
+    if (url.pathname === "/api/slack-apps/requests/check" && req.method === "POST") {      // one that waits, once more
+      if (!auth.roleAtLeast(who, "admin")) return forbid("admin");
+      if (!rateOk(rateKeyOf(req))) return send(req, res, 429, { error: "Too many checks in a minute. Wait a moment." });
+      return send(req, res, 200, slackRequests.again(String((await readBody(req)).id || ""), actorOf(req)));
     }
     if (url.pathname === "/api/slack-apps/check" && req.method === "POST") {
       if (!auth.roleAtLeast(who, "admin")) return forbid("admin");
@@ -576,7 +584,7 @@ const server = http.createServer(async (req, res) => {
       const actor = actorOf(req), v = url.searchParams.get("v");
       let m;
       if (req.method === "PUT" && url.pathname === "/api/policy/geo-rules") { const b = await readBody(req); return send(req, res, 200, policy.setGeoRules(actor, b.baseVersion, b.rules, b.why)); }
-      if (req.method === "PUT" && url.pathname === "/api/policy/slack-rules") { const b = await readBody(req); return send(req, res, 200, policy.saveSlackStandard(actor, b.baseVersion, b)); }
+      if (req.method === "PUT" && url.pathname === "/api/policy/slack-rules") { const b = await readBody(req), saved = policy.saveSlackStandard(actor, b.baseVersion, b); slackRequests.wake(); return send(req, res, 200, saved); }
       if (req.method === "DELETE" && url.pathname === "/api/policy/slack-rules") return send(req, res, 200, policy.removeSlackStandard(actor, v, url.searchParams.get("why")));
       if (req.method === "PUT" && url.pathname === "/api/policy/alert-rules") { const b = await readBody(req); return send(req, res, 200, policy.setAlertRules(actor, b.baseVersion, b.rules, b.why)); }
       if (req.method === "POST" && url.pathname === "/api/policy/suppressions") { const b = await readBody(req); return send(req, res, 201, policy.createSuppression(actor, b.baseVersion, b.rule)); }
@@ -605,9 +613,9 @@ function start() {
   for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, async () => {
     if (leaving) process.exit(0); leaving = true;                                          // asked twice: go now
     const keep = () => { try { auth.flush(); geo.flush(); alertsEngine.flush(); } catch { /* shutting down */ } };          // a redeploy must not sign anyone out
-    keep(); try { await outbox.close(5000); } catch { /* shutting down */ } keep(); process.exit(0);
+    keep(); try { slackRequests.close(); await outbox.close(5000); } catch { /* shutting down */ } keep(); process.exit(0);
   });
-  outbox.start();
+  outbox.start(); slackRequests.start();
   initIngest(); pollLogs(); backfillLoop(); setInterval(runAlerts, 30000); refreshApps(); setInterval(refreshApps, cfg.appsRefreshMin * 60000);
   google.start();
 }
