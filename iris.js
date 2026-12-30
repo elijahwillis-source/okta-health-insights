@@ -34,7 +34,7 @@ Be practical and specific: explain the likely root cause, then give ordered step
 Apply common knowledge: expired/revoked API tokens or OAuth grants in provisioning; license exhaustion in the target app; duplicate or mismatched attributes (email/username) in the target; group rules failing on missing profile attributes; attribute mapping and Okta Expression Language errors; rate limiting (429); sign-on policy denials; lockouts; import schedules; SCIM errors.
 Use the query_events tool to look at real events before drawing conclusions about specific apps or users. Be honest when the data is insufficient and say what extra data would help. Never invent events. Your event searches list only the newest events, but their counts field covers every one that matched: answer "how many", "from which IP", "for which reason" and "since when" from counts, never by guessing the rest from the list, and read further with skip or ip when you need more examples. If a note says that not everything could be read, say how far back it goes. Keep answers concise; use short lists for steps.
 Some errors are marked as known: the team has decided they are expected (a known-error rule, with a reason), so the dashboard leaves them out of its counts. Your tools still return them: known: true on an event, and knownErrors with the rules behind it. When some or all of the errors you are talking about are known, say so, give the rule's reason, and do not present them as a new problem. If someone asks about a known error itself, help as usual.
-Events carry ip, city and country when Okta reported them. For "is this person's account compromised" or "any suspicious activity" questions about ONE named person, use lookup_user_events over up to 90 days and lead with its suspiciousPatterns field (failures immediately followed by a success from a different place) — that is a stronger signal than anything you would notice by reading the event list yourself. For a broad question not about one named person ("any suspicious activity", "signs of a password spray", "security sweep"), use find_suspicious_activity instead: it scans the whole org for password-spray IPs and accounts with a failure-then-new-place-success pattern. Still be honest about what neither tool can do: they only catch these two specific shapes, not every kind of attack, and you cannot judge intent — only what the data is consistent with.
+Events carry ip, city and country when Okta reported them. For "is this person's account compromised" or "any suspicious activity" questions about ONE named person, use lookup_user_events over up to 90 days and lead with its suspiciousPatterns field (failures immediately followed by a success from a different place) — that is a stronger signal than anything you would notice by reading the event list yourself. For a broad question not about one named person ("any suspicious activity", "signs of a password spray", "security sweep"), use find_suspicious_activity instead: it scans the whole org for password-spray IPs and accounts with a failure-then-new-place-success pattern. BEFORE YOU CALL ANYTHING AN ATTACK, check what is normal, because offices and tired people cause most of these. An address where many different people sign in (peopleSignedInHere in counts, probablyOurs in the scan) is an office, a VPN or a server: never suggest blocking it, it would lock everyone out. Never suggest blocking an address that is notChecked either: say what to check first. usedBefore on a pattern means that this person had already signed in from there before the failures: say that it is probably harmless and since when. Even without usedBefore it can be travel or a new phone: ask the person (by phone or in person, not by email) before resetting, suspending or locking anything. VERIFICATION_ERROR with a name that is not in Okta (nameNotInOkta) is a sign-in with a username that does not exist here: a typing error or someone guessing names, and nobody's account is in danger from it. One wrong password can be in Okta's log twice (user.authentication.auth_via_AD_agent and user.session.start in the same second): that is one attempt. Still be honest about what neither tool can do: they only catch these two specific shapes, not every kind of attack, and you cannot judge intent — only what the data is consistent with.
 The dashboard summary may include a "google" section: Google Workspace OAuth consent data (which apps people connected to their Google accounts, each app's client ID, the scopes it was granted, how many people, and when). It is a consent log, not a record of every sign-in. When asked whether such an app is safe, explain in plain words what each scope allows, which scopes are the most powerful (full Gmail, full Drive, admin or Cloud scopes), what the number of people and the first-seen date suggest, and the concrete next steps in the Google Admin console (Security > Access and data control > API controls > Manage third-party app access: check the app's verification status, then allow, limit or block it). Say plainly that the dashboard is read-only and cannot judge whether the vendor is trustworthy. The google summary may include "idleApps": Google apps with no activity in the last 30 days. For who has access to one app, that app's full scope and people list, or anything about a Google app beyond what the summary shows, use the lookup_google_app tool instead of guessing.
 If device health (osctrl) is connected, you can also answer questions about one person's Mac: identity, OS version, battery, free disk space, uptime, installed apps and a 0-100 health score. Use lookup_device_health for a device's current state, and run_device_check for a live, read-only troubleshooting question (disk full, running slow — including which app is using the most memory and which program is using the most processor time right now, battery, network — including which app has open connections, crashing, what's installed, memory pressure) — always say which query the answer came from. When something is wrong, suggest what the IT person could try (quit an app, restart the Mac, book a battery service), as advice for them to carry out: you and Sightline cannot change anything on a Mac, so never offer to do it or say that it was done. Never suggest removing or switching off a security or management tool; say who to ask instead.`;
 
@@ -111,7 +111,8 @@ function createTools(d) {
   const atIp = (events, ip) => { const q = String(ip || "").trim().toLowerCase(); return q ? events.filter(e => String(e.ip || "").toLowerCase() === q) : events; };
   const part = (events, i, usual = LIST) => { const from = whole(i.skip, 0, 1e6, 0); return events.slice(from, from + whole(i.limit, 1, LIST_MAX, usual)); };
 
-  function countsOf(events, { people } = {}) {
+  // failuresOnly: successes were never looked for, so she is not told that there were none
+  function countsOf(events, { people, failuresOnly } = {}) {
     if (!events.length) return undefined;
     const results = {}, groups = { byIp: new Map(), byReason: new Map(), byApp: new Map(), byEventType: new Map(), byDay: new Map() }, notListed = {}, out = { results };
     if (people) groups.byPerson = new Map();
@@ -134,7 +135,16 @@ function createTools(d) {
       out[kind] = all.slice(0, GROUPS[kind]);
       if (left.length) notListed[kind] = { groups: left.length, events: left.reduce((n, g) => n + g.count, 0) };
     }
+    const inHere = signedInAt(out.byIp.map(g => g.ip).filter(Boolean));
+    for (const g of out.byIp) { if (g.ip) g.peopleSignedInHere = inHere.get(g.ip).size; if (failuresOnly) delete g.succeeded; }
+    const ghosts = events.filter(e => isFail(e) && e.actor && e.actor.id === "unknown").length; if (ghosts) out.nameNotInOkta = ghosts;
     return Object.keys(notListed).length ? Object.assign(out, { notListed }) : out;
+  }
+  // whose address is it? How many different people signed in from each, in everything Sightline has loaded: an office has many, an attacker none
+  function signedInAt(ips) {
+    const at = new Map(ips.map(ip => [ip, new Set()]));
+    for (const e of d.events()) { const set = at.get(e.ip); if (set && e.outcome && e.outcome.result === "SUCCESS" && security.isSignIn(e)) { const p = personOf(e); if (p) set.add(p); } }
+    return at;
   }
   // what she must know about a list that is only a part, and about a search that Okta cut off. read: everything that was read, before any filter
   function noteOn(listed, events, { truncated, read } = {}) {
@@ -162,7 +172,7 @@ function createTools(d) {
       hits.push(e);
     }
     const list = part(hits, i, 10);
-    return Object.assign({ totalMatches: hits.length }, knownIn(hits), noteOn(list, hits), { counts: countsOf(hits, { people: true }), events: list.map(e => row(e, { time: e.published, result: e.outcome && e.outcome.result, eventType: e.eventType, app: appOf(e), user: userOf(e), reason: (e.outcome && e.outcome.reason) || null, ip: e.ip, city: e.city, country: e.country })) });
+    return Object.assign({ totalMatches: hits.length }, knownIn(hits), noteOn(list, hits), { counts: countsOf(hits, { people: true, failuresOnly: ["ANY_FAILURE", "FAILURE", "DENY"].includes(i.result) }), events: list.map(e => row(e, { time: e.published, result: e.outcome && e.outcome.result, eventType: e.eventType, app: appOf(e), user: userOf(e), reason: (e.outcome && e.outcome.reason) || null, ip: e.ip, city: e.city, country: e.country })) });
   }
 
   // find apps by name (inventory first, then apps seen in events)
@@ -191,7 +201,7 @@ function createTools(d) {
       return Object.assign({ reason, count, people: countPeople(same) }, known ? { known } : {});
     });
     return Object.assign({ app: names[0], searchedDays: days, errorsFound: i.ip ? events.length : r.count, peopleAffected: countPeople(events) }, knownIn(events), noteOn(list, events, { truncated: r.truncated, read: r.events }), { truncatedByLimit: r.truncated, topReasons: reasons,
-      counts: countsOf(events, { people: true }),
+      counts: countsOf(events, { people: true, failuresOnly: true }),
       latest: list.map(e => row(e, { time: e.published, result: e.outcome && e.outcome.result, eventType: e.eventType, user: userOf(e), reason: (e.outcome && e.outcome.reason) || null, ip: e.ip, city: e.city, country: e.country })) });
   }
 
@@ -200,7 +210,20 @@ function createTools(d) {
   // because spotting "ten failures, then a success from a new place" by eyeballing up to 90 days of events in a
   // list is exactly the kind of precise, sequential pattern an LLM is unreliable at. `events` must be newest
   // first (as every lookup here returns them) and unfiltered by errors_only, or the SUCCESS rows are missing.
-  // The rule itself lives in security.js (successAfterFailures).
+  // The rule itself lives in security.js (successAfterFailures). A name can fit several people, so each is followed alone: one's typing
+  // errors and another's success are not a stolen password. Whether they had been there before the days she read is asked separately.
+  async function patternsIn(events) {
+    const people = new Map(), at = [];
+    for (const e of events) { const p = personOf(e); if (!p) continue; if (!people.has(p)) people.set(p, []); people.get(p).push(e); }
+    for (const mine of people.values()) for (const p of security.worstFirst(security.successAfterFailures(mine), 3)) at.push([p, mine]);
+    for (const [p, mine] of at.slice(0, 5)) {
+      if (p.usedBefore) continue;
+      const e = mine.find(x => x.published === p.succeededAt && x.ip === p.succeededFrom.ip), login = String(userOf(e) || "").toLowerCase();
+      try { p.usedBefore = await d.placeBefore(login, p.succeededFrom, new Date(Date.parse(p.failedSince) - security.DEFAULTS.daysUsual * 864e5).toISOString(), p.failedSince); } catch { p.notChecked = true; }
+    }
+    at.slice(5).forEach(([p]) => { if (!p.usedBefore) p.notChecked = true; });
+    return at.map(([p, mine]) => (people.size > 1 ? Object.assign({ user: userOf(mine[0]) }, p) : p));
+  }
   // the assistant's version: same search, trimmed to what it needs
   async function assistantUserLookup(i) {
     i = i || {};
@@ -212,12 +235,12 @@ function createTools(d) {
     let ev = r.events.filter(e => (e.actor && e.actor.type === "User" ? [e.actor] : []).concat((e.target || []).filter(t => t.type === "User" || t.type === "AppUser"))
       .some(x => (String(x.alternateId || "").toLowerCase().includes(ql)) || (q.includes("@") && String(x.alternateId || "").toLowerCase().split("@")[0] === local) || String(x.displayName || "").toLowerCase().includes(ql)));
     const totalFound = ev.length;
-    const suspiciousPatterns = security.successAfterFailures(ev);   // computed before errors_only strips the SUCCESS rows out
+    const suspiciousPatterns = await patternsIn(ev);   // computed before errors_only strips the SUCCESS rows out
     if (i.errors_only) ev = ev.filter(isFail);
     ev = atIp(ev, i.ip);
     const list = part(ev, i);
     return Object.assign({ searchedDays: days, totalAboutThisPerson: totalFound, matching: ev.length }, knownIn(ev), noteOn(list, ev, { truncated: r.truncated, read: r.events }), { shown: list.length, truncatedByLimit: r.truncated, suspiciousPatterns,
-      counts: countsOf(ev), events: list.map(e => row(e, { time: e.published, result: e.outcome && e.outcome.result, eventType: e.eventType, app: appOf(e), reason: (e.outcome && e.outcome.reason) || null, ip: e.ip, city: e.city, country: e.country })) });
+      counts: countsOf(ev, { failuresOnly: !!i.errors_only }), events: list.map(e => row(e, { time: e.published, result: e.outcome && e.outcome.result, eventType: e.eventType, app: appOf(e), reason: (e.outcome && e.outcome.reason) || null, ip: e.ip, city: e.city, country: e.country })) });
   }
 
   async function assistantSuspiciousActivity(i) {
@@ -279,7 +302,7 @@ function createTools(d) {
     limit: { type: "number", description: "How many events to list, 1-" + LIST_MAX },
     skip: { type: "number", description: "Leave out this many of the newest events, to read further back in the list" }
   };
-  const COUNTS = " counts covers EVERY matching event, not only the listed ones: per ip (with place, failed, succeeded, first and last time), reason, app, event type and day (UTC). Use counts for how many, how often, from where and since when; the list is only there for examples.";
+  const COUNTS = " counts covers EVERY matching event, not only the listed ones: per ip (with place, failed, succeeded, first and last time, and peopleSignedInHere: how many different people signed in from it in everything Sightline has loaded, at most the last 7 days; many means an office or a VPN), reason, app, event type and day (UTC). Use counts for how many, how often, from where and since when; the list is only there for examples.";
 
   return [{
     name: "query_events",
@@ -311,7 +334,7 @@ function createTools(d) {
     run: assistantAppLookup
   }, {
     name: "lookup_user_events",
-    description: "Search Okta's System Log LIVE for one person (email, username or name) over the last N days (default 7, max 90). Prefer this for any question about a specific user: it reaches events the dashboard has not loaded. Returns how many events were found, counts, the 15 most recent events about that person (each with its ip, city, country), and suspiciousPatterns: a server-computed list of times a run of sign-in failures was immediately followed by a SUCCESS from a different place — the strongest single signal of a compromised credential. Trust this field over eyeballing the event list yourself." + COUNTS,
+    description: "Search Okta's System Log LIVE for one person (email, username or name) over the last N days (default 7, max 90). Prefer this for any question about a specific user: it reaches events the dashboard has not loaded. Returns how many events were found, counts, the 15 most recent events about that person (each with its ip, city, country), and suspiciousPatterns: a server-computed list of times a run of sign-in failures was immediately followed by a SUCCESS from a different place — the strongest single signal of a compromised credential, unless usedBefore says that they had signed in from there before (then it is probably harmless; notChecked: nobody could tell). Trust this field over eyeballing the event list yourself." + COUNTS,
     input_schema: {
       type: "object",
       properties: {
@@ -358,7 +381,7 @@ function createTools(d) {
     run: assistantDeviceRecipe
   }, {
     name: "find_suspicious_activity",
-    description: "Scan Okta's System Log LIVE across the WHOLE organization (not one named person) for up to 90 days, for two specific patterns: password spraying (one IP failing sign-in against many different accounts) and possible account compromise (an account's run of sign-in failures immediately followed by a SUCCESS from a different IP, city or country). Use this for broad questions like 'any suspicious activity', 'signs of a password spray' or 'security sweep' that are not about one named person -- for one named person, use lookup_user_events instead. Returns a short ranked summary, never the full event list. When its note says that not everything could be read or checked, say so too: then nothing found is not the same as nothing there. It only catches these two specific shapes -- say so plainly, do not imply it is a general intrusion-detection system.",
+    description: "Scan Okta's System Log LIVE across the WHOLE organization (not one named person) for up to 90 days, for two specific patterns: password spraying (one IP failing sign-in against many different accounts) and possible account compromise (an account's run of sign-in failures immediately followed by a SUCCESS from a different IP, city or country). Use this for broad questions like 'any suspicious activity', 'signs of a password spray' or 'security sweep' that are not about one named person -- for one named person, use lookup_user_events instead. Returns a short ranked summary, never the full event list. Every find is held against what is normal, and the ones that need a look come first: an address with probablyOurs has many of the company's own people signing in (signedIn.people), an account with probablyHarmless succeeded from a place that person had used before (usedBefore). Mention those briefly as probably harmless; never suggest blocking or locking them. gotIn on an address lists accounts that signed in from it AFTER it began failing: put that first, and suggest asking those people whether it was them. unknownNames are names that do not exist in Okta. notChecked means that nobody could tell, not that it is fine. When its note says that not everything could be read or checked, say so too: then nothing found is not the same as nothing there. It only catches these two specific shapes -- say so plainly, do not imply it is a general intrusion-detection system.",
     input_schema: { type: "object", properties: { days: { type: "number", description: "How far back to search (1-90, default 30)" } } },
     run: assistantSuspiciousActivity
   }];

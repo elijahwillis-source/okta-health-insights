@@ -196,6 +196,25 @@ const tool = (name, w) => createTools(world(w)).find(t => t.name === name);
   { const t = n => createTools(world()).find(x => x.name === n);
     ok("she is told what the counts are for, and how to read on", ["query_events", "lookup_user_events", "lookup_app_errors"].every(n => /counts/.test(t(n).description) && ["skip", "limit", "ip"].every(k => t(n).input_schema.properties[k])) && /counts/.test(SYSTEM)); }
 
+  console.log("\n--- what is normal: she must not take an office for an attacker, or someone at home for a thief ---");
+  { const office = [...Array(40)].map((_, i) => ev(100 + i, "staff" + i + "@example.com", "SUCCESS", { ip: "192.0.2.50" })), bad = [...Array(6)].map((_, i) => ev(10 + i, "staff" + i + "@example.com", "FAILURE", { ip: "192.0.2.50" }));
+    const ghosts = [...Array(9)].map((_, i) => ev(30 + i, "guess" + i + "@example.com", "FAILURE", { ip: "198.51.100.66", outcome: { result: "FAILURE", reason: "VERIFICATION_ERROR" }, actor: { type: "User", id: "unknown", alternateId: "guess" + i + "@example.com", displayName: "unknown" } }));
+    const w = { events: () => [...office, ...ghosts, ...bad].sort((a, b) => (a.published < b.published ? -1 : 1)) }, c = tool("query_events", w).run({ result: "ANY_FAILURE" }, {}).counts, ip = a => c.byIp.find(x => x.ip === a);
+    ok("an address says how many different people sign in from it, also when she only asked for failures", ip("192.0.2.50").peopleSignedInHere === 40 && ip("198.51.100.66").peopleSignedInHere === 0, c.byIp);
+    ok("... and when only failures were looked for there is no 'succeeded: 0' to misread", c.byIp.every(x => !("succeeded" in x)) && "succeeded" in tool("query_events", w).run({}, {}).counts.byIp[0]);
+    ok("names Okta has no account for are counted", c.nameNotInOkta === 9 && !("nameNotInOkta" in tool("query_events", { events: () => bad }).run({}, {}).counts), c.nameNotInOkta); }
+  { const home = { ip: "203.0.113.10", city: "Austin" }, fails = [ev(600, "Sam@example.com", "FAILURE", { ip: "198.51.100.30", city: "Irving" })], evs = [ev(60, "Sam@example.com", "SUCCESS", home), ...fails], asked = [];
+    const run = (placeBefore, events, user) => tool("lookup_user_events", { searchUser: async () => ({ events: events || evs, truncated: false }), placeBefore }).run({ user: user || "sam" });
+    const a = await run(async (...x) => { asked.push(x); return { since: "2026-11-01T00:00:00.000Z", same: "address" }; });
+    ok("one person: a success from a place outside the days she read is looked up, by the real login", asked.length === 1 && asked[0][0] === "sam@example.com" && asked[0][1].ip === home.ip && asked[0][3] === fails[0].published && a.suspiciousPatterns[0].usedBefore.same === "address", asked);
+    ok("... never there before: says so", (await run(async () => null)).suspiciousPatterns[0].usedBefore === null);
+    const b = (await run(async () => { throw new Error("429"); })).suspiciousPatterns[0]; ok("... and when nobody could tell, that it was not checked", b.notChecked === true && b.usedBefore === null, b);
+    const two = [ev(5, "sam.b@example.com", "SUCCESS", home), ev(9, "sam.a@example.com", "FAILURE", { ip: "198.51.100.30", city: "Irving" })]; ok("a name that fits two people: one's failures and the other's success are not one story", (await run(async () => null, two)).suspiciousPatterns.length === 0); }
+  { const t = n => createTools(world()).find(x => x.name === n).description;
+    ok("she is told never to suggest blocking an address her own people use, or one nobody checked", /never suggest blocking/i.test(SYSTEM) && /peopleSignedInHere/.test(SYSTEM) && /probablyOurs/.test(SYSTEM + t("find_suspicious_activity")) && /notChecked/.test(SYSTEM + t("find_suspicious_activity")));
+    ok("... that a pattern from a usual place is probably harmless, and to ask the person before anything else", /usedBefore/.test(SYSTEM) && /ask the person/i.test(SYSTEM));
+    ok("... what a name Okta does not know means, and that an attacker who got in comes first", /VERIFICATION_ERROR/.test(SYSTEM) && /gotIn/.test(t("find_suspicious_activity"))); }
+
   console.log("\n--- her other tools ---");
   { const asked = [], t = tool("lookup_app_errors", { searchApp: async (ids, days) => { asked.push([ids, days]); return { events: [ev(1, "a@example.com", "FAILURE"), ev(2, "b@example.com", "FAILURE")], count: 2, truncated: false }; } });
     const r = await t.run({ app: "box" }), many = await t.run({ app: "zoo" }), exact = await t.run({ app: "ZOOM" }), old = await t.run({ app: "old portal" }), none = await t.run({ app: "nothing" });
