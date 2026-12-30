@@ -157,6 +157,46 @@ const tool = (name, w) => createTools(world(w)).find(t => t.name === name);
     ok("lookup_user_events: leaves out other people", r.totalAboutThisPerson === 4);
     ok("lookup_user_events: failures then a success from a new place are flagged, even when she asked for errors only", r.suspiciousPatterns.length === 1 && f.suspiciousPatterns.length === 1 && f.events.every(e => e.result !== "SUCCESS"));
     ok("lookup_user_events: one letter is not a search", !!bad.error && asked.length === 2); }
+
+  console.log("\n--- many events: she gets counts over all of them, and can read the rest ---");
+  { // 115 events about one person, newest first: 80 failures from one address, 30 from another, 4 with no address, and one success
+    const from = (ip, city) => ({ ip, city, country: "United States" });
+    const many = [...Array(115)].map((_, i) => i === 114 ? ev(9000, "sam@example.com", "SUCCESS", from("198.51.100.7", "Boston")) : i < 80 ? ev(i + 1, "sam@example.com", "FAILURE", from("203.0.113.10", "Austin"))
+      : i < 110 ? ev(2000 + i, "sam@example.com", "FAILURE", Object.assign(from("198.51.100.7", "Boston"), { outcome: { result: "FAILURE", reason: "LOCKED_OUT" } })) : ev(4000 + i, "sam@example.com", "DENY", from(null, null)));
+    const asked = [], w = { searchUser: async (q, days) => { asked.push(days); return { events: many, truncated: false }; }, searchApp: async () => ({ events: many.filter(e => e.outcome.result !== "SUCCESS"), count: 114, truncated: false }), events: () => many.slice().reverse() };
+    const t = tool("lookup_user_events", w), r = await t.run({ user: "sam@example.com" }), c = r.counts || {}, ip = a => (c.byIp || []).find(x => x.ip === a) || {};
+    ok("one person with 115 events: every one of them is counted by address, not only the 15 she is shown", r.shown === 15 && r.matching === 115 && ip("203.0.113.10").count === 80 && ip("198.51.100.7").count === 31, c.byIp);
+    ok("... with where it was, how many failed and worked, and when it began and ended", ip("198.51.100.7").city === "Boston" && ip("198.51.100.7").failed === 30 && ip("198.51.100.7").succeeded === 1 && ip("203.0.113.10").first === many[79].published && ip("203.0.113.10").last === many[0].published, ip("198.51.100.7"));
+    ok("... events without an address are counted as such, so the addresses add up to the total", ip(null).count === 4 && (c.byIp || []).reduce((a, x) => a + x.count, 0) === 115);
+    ok("... and by reason, app, kind of event, result and day", (c.byReason || []).map(x => x.reason + x.count).join() === "INVALID_CREDENTIALS84,LOCKED_OUT30" && c.byApp[0].app === "Box" && c.byApp[0].count === 115 && c.byEventType[0].count === 115 && c.results.FAILURE === 110 && c.results.DENY === 4 && c.results.SUCCESS === 1 && c.byDay.reduce((a, x) => a + x.count, 0) === 115, c);
+    ok("... she is told that the list is only a part and the counts are everything", /15 of 115/.test(r.note || "") && /counts/.test(r.note || ""), r.note);
+    const next = await t.run({ user: "sam@example.com", skip: 15, limit: 40 }), end = await t.run({ user: "sam@example.com", skip: 100, limit: 50 }), all = [...r.events, ...next.events].map(e => e.time);
+    ok("she can read on from where the list stopped, up to 50 at a time", next.events.length === 40 && all.join() === many.slice(0, 55).map(e => e.published).join() && end.events.length === 15 && (await t.run({ user: "sam@example.com", limit: 999 })).events.length === 50);
+    const one = await t.run({ user: "sam@example.com", ip: "198.51.100.7" });
+    ok("she can ask for one address only: the list and the counts are about that address", one.matching === 31 && one.totalAboutThisPerson === 115 && one.events.every(e => e.ip === "198.51.100.7") && one.counts.byIp.length === 1);
+    ok("... a success from a new place is still looked for in everything", JSON.stringify(one.suspiciousPatterns) === JSON.stringify(r.suspiciousPatterns));
+    const errs = await t.run({ user: "sam@example.com", errors_only: true });
+    ok("errors only: the counts are about the errors only", errs.matching === 114 && !errs.counts.results.SUCCESS);
+    const q = tool("query_events", w).run({ user: "sam", result: "ANY_FAILURE" }, {}), q2 = tool("query_events", w).run({ user: "sam", ip: "198.51.100.7", skip: 30 }, {});
+    ok("the event search counts all matches the same way, by person too", q.totalMatches === 114 && q.counts.byIp[0].count === 80 && q.counts.byPerson[0].person === "sam@example.com" && q.counts.byPerson[0].count === 114 && q2.totalMatches === 31 && q2.events.length === 1);
+    const a = await tool("lookup_app_errors", w).run({ app: "Box" }), a2 = await tool("lookup_app_errors", w).run({ app: "Box", skip: 110 });
+    ok("one app's errors too", a.errorsFound === 114 && a.counts.byIp[0].count === 80 && a.counts.byPerson[0].count === 114 && a2.latest.length === 4 && a.topReasons[0].count === 84);
+    const silly = await t.run({ user: "sam@example.com", skip: -5, limit: "x" });
+    ok("a skip or limit that makes no sense gives the first 15", silly.events.length === 15 && silly.events[0].time === many[0].published); }
+  { // more addresses than fit, and a search that Okta cut off
+    const lots = [...Array(400)].map((_, i) => ev(i + 1, "sam@example.com", "FAILURE", { ip: "203.0.113." + (i % 40), city: "Austin" }));
+    const r = await tool("lookup_user_events", { searchUser: async () => ({ events: lots, truncated: true }) }).run({ user: "sam" });
+    ok("more addresses than fit: she is told how many are left out, and how many events they had", r.counts.byIp.length === 12 && r.counts.notListed.byIp.groups === 28 && r.counts.notListed.byIp.events === 280, r.counts.notListed);
+    ok("when not everything could be read, the note says so and how far back it goes: the counts are then not the whole story", /not everything/i.test(r.note) && r.note.includes(lots[399].published.slice(0, 10)), r.note);
+    const none = await tool("lookup_user_events").run({ user: "sam" });
+    ok("nothing found: no counts, no note about a list", none.matching === 0 && none.shown === 0 && !none.note, none);
+    const full = await tool("lookup_user_events", { searchUser: async () => ({ events: lots.slice(0, 5), truncated: false }) }).run({ user: "sam" });
+    ok("everything fits in the list: no note either", full.shown === 5 && !full.note);
+    ok("the answer stays small enough to send, however many events there are", JSON.stringify(r).length < 12000, JSON.stringify(r).length); }
+  { const t = n => createTools(world()).find(x => x.name === n);
+    ok("she is told what the counts are for, and how to read on", ["query_events", "lookup_user_events", "lookup_app_errors"].every(n => /counts/.test(t(n).description) && ["skip", "limit", "ip"].every(k => t(n).input_schema.properties[k])) && /counts/.test(SYSTEM)); }
+
+  console.log("\n--- her other tools ---");
   { const asked = [], t = tool("lookup_app_errors", { searchApp: async (ids, days) => { asked.push([ids, days]); return { events: [ev(1, "a@example.com", "FAILURE"), ev(2, "b@example.com", "FAILURE")], count: 2, truncated: false }; } });
     const r = await t.run({ app: "box" }), many = await t.run({ app: "zoo" }), exact = await t.run({ app: "ZOOM" }), old = await t.run({ app: "old portal" }), none = await t.run({ app: "nothing" });
     ok("lookup_app_errors: finds the app by name and looks 7 days back", r.app === "Box" && r.errorsFound === 2 && asked[0][0][0] === "0oaBOX0000001" && asked[0][1] === 7 && r.topReasons[0].count === 2);

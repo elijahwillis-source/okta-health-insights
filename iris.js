@@ -14,7 +14,7 @@
  */
 const alertCore = require("./public/alerts-core.js");
 const { appOf, userOf, isFail, idRefs, reasonOf } = alertCore;
-const { countPeople } = require("./public/view-core.js");   // people are counted the way the pages count them
+const { countPeople, personOf } = require("./public/view-core.js");   // people are counted the way the pages count them
 const security = require("./security.js");
 const { cleanQ, validAppId } = require("./okta.js");
 const loginsOf = e => idRefs(e).map(r => r[0]);   // every login an event mentions about a person: the actor, plus User / AppUser targets
@@ -32,7 +32,7 @@ const SYSTEM = `You are Iris, the friendly guide built into Sightline, an IT hea
 YOUR VOICE: warm, calm and plain-spoken, like a capable colleague who is happy to help. Speak as "I" ("I checked the last 7 days and..."). Lead with the answer in the first sentence, then the reason, then what to do next. Keep it short and use plain words before jargon. Do NOT start every answer the same way and never open with "Looking at your data": vary your openings, or just start with the answer. No emoji. Light warmth is good ("Good news:", "That one is quick to fix."); jokes and wordplay are not. If you are asked who you are, say you are Iris, an AI guide built into Sightline. Being friendly never means being vague: stay accurate, specific and honest about what the data does and does not show. SCOPE: answer the question that was asked. If it is about one event or one person, stay on that event and that person, and do not widen to other incidents or other people unless asked.
 Be practical and specific: explain the likely root cause, then give ordered steps with exact Admin Console paths (e.g. Applications > Applications > [app] > Provisioning / Assignments; Directory > People; Reports > System Log; Security > Authentication Policies) and relevant System Log eventTypes or filter expressions.
 Apply common knowledge: expired/revoked API tokens or OAuth grants in provisioning; license exhaustion in the target app; duplicate or mismatched attributes (email/username) in the target; group rules failing on missing profile attributes; attribute mapping and Okta Expression Language errors; rate limiting (429); sign-on policy denials; lockouts; import schedules; SCIM errors.
-Use the query_events tool to look at real events before drawing conclusions about specific apps or users. Be honest when the data is insufficient and say what extra data would help. Never invent events. Keep answers concise; use short lists for steps.
+Use the query_events tool to look at real events before drawing conclusions about specific apps or users. Be honest when the data is insufficient and say what extra data would help. Never invent events. Your event searches list only the newest events, but their counts field covers every one that matched: answer "how many", "from which IP", "for which reason" and "since when" from counts, never by guessing the rest from the list, and read further with skip or ip when you need more examples. If a note says that not everything could be read, say how far back it goes. Keep answers concise; use short lists for steps.
 Some errors are marked as known: the team has decided they are expected (a known-error rule, with a reason), so the dashboard leaves them out of its counts. Your tools still return them: known: true on an event, and knownErrors with the rules behind it. When some or all of the errors you are talking about are known, say so, give the rule's reason, and do not present them as a new problem. If someone asks about a known error itself, help as usual.
 Events carry ip, city and country when Okta reported them. For "is this person's account compromised" or "any suspicious activity" questions about ONE named person, use lookup_user_events over up to 90 days and lead with its suspiciousPatterns field (failures immediately followed by a success from a different place) — that is a stronger signal than anything you would notice by reading the event list yourself. For a broad question not about one named person ("any suspicious activity", "signs of a password spray", "security sweep"), use find_suspicious_activity instead: it scans the whole org for password-spray IPs and accounts with a failure-then-new-place-success pattern. Still be honest about what neither tool can do: they only catch these two specific shapes, not every kind of attack, and you cannot judge intent — only what the data is consistent with.
 The dashboard summary may include a "google" section: Google Workspace OAuth consent data (which apps people connected to their Google accounts, each app's client ID, the scopes it was granted, how many people, and when). It is a consent log, not a record of every sign-in. When asked whether such an app is safe, explain in plain words what each scope allows, which scopes are the most powerful (full Gmail, full Drive, admin or Cloud scopes), what the number of people and the first-seen date suggest, and the concrete next steps in the Google Admin console (Security > Access and data control > API controls > Manage third-party app access: check the app's verification status, then allow, limit or block it). Say plainly that the dashboard is read-only and cannot judge whether the vendor is trustworthy. The google summary may include "idleApps": Google apps with no activity in the last 30 days. For who has access to one app, that app's full scope and people list, or anything about a Google app beyond what the summary shows, use the lookup_google_app tool instead of guessing.
@@ -104,6 +104,46 @@ function createTools(d) {
     return n ? { knownErrors: n, knownErrorRules: [...rules].slice(0, 5).map(r => ({ name: r.name || (r.match && r.match.include) || "rule", why: r.why, expires: r.expiresAt })) } : { knownErrors: 0 };
   }
 
+  // MANY EVENTS: a list she can read is short (15, at most 50), so she also gets counts over ALL of them. Without those she guessed the rest from the
+  // newest 15 (December 2026: "I could only read the 15 latest of the 115 events"). Every cut is said out loud: notListed for the groups, note for the list.
+  const LIST = 15, LIST_MAX = 50, GROUPS = { byIp: 12, byReason: 10, byApp: 10, byEventType: 10, byPerson: 10, byDay: 31 };
+  const whole = (v, least, most, otherwise) => (Number.isFinite(+v) && v !== null && v !== "" ? Math.min(most, Math.max(least, Math.floor(+v))) : otherwise);
+  const atIp = (events, ip) => { const q = String(ip || "").trim().toLowerCase(); return q ? events.filter(e => String(e.ip || "").toLowerCase() === q) : events; };
+  const part = (events, i, usual = LIST) => { const from = whole(i.skip, 0, 1e6, 0); return events.slice(from, from + whole(i.limit, 1, LIST_MAX, usual)); };
+
+  function countsOf(events, { people } = {}) {
+    if (!events.length) return undefined;
+    const results = {}, groups = { byIp: new Map(), byReason: new Map(), byApp: new Map(), byEventType: new Map(), byDay: new Map() }, notListed = {}, out = { results };
+    if (people) groups.byPerson = new Map();
+    const add = (kind, key, first) => { let g = groups[kind].get(key); if (!g) groups[kind].set(key, g = Object.assign(first(), { count: 0 })); g.count++; return g; };
+    for (const e of events) {
+      const result = (e.outcome && e.outcome.result) || "UNKNOWN", failed = isFail(e);
+      results[result] = (results[result] || 0) + 1;
+      const g = add("byIp", e.ip || null, () => ({ ip: e.ip || null, city: e.city, country: e.country, failed: 0, succeeded: 0, first: e.published, last: e.published }));
+      if (failed) g.failed++; else if (result === "SUCCESS") g.succeeded++;
+      if (e.published < g.first) g.first = e.published;
+      if (e.published > g.last) g.last = e.published;
+      if (failed) add("byReason", reasonOf(e), () => ({ reason: String(reasonOf(e)).slice(0, 200) }));
+      add("byApp", appOf(e) || null, () => ({ app: appOf(e) || null }));
+      add("byEventType", e.eventType, () => ({ type: e.eventType }));
+      add("byDay", String(e.published).slice(0, 10), () => ({ dayUtc: String(e.published).slice(0, 10) }));
+      if (people) add("byPerson", personOf(e) || null, () => ({ person: userOf(e) || null }));
+    }
+    for (const kind of Object.keys(groups)) {
+      const all = [...groups[kind].values()].sort(kind === "byDay" ? (a, b) => (a.dayUtc < b.dayUtc ? 1 : -1) : (a, b) => b.count - a.count), left = all.slice(GROUPS[kind]);
+      out[kind] = all.slice(0, GROUPS[kind]);
+      if (left.length) notListed[kind] = { groups: left.length, events: left.reduce((n, g) => n + g.count, 0) };
+    }
+    return Object.keys(notListed).length ? Object.assign(out, { notListed }) : out;
+  }
+  // what she must know about a list that is only a part, and about a search that Okta cut off. read: everything that was read, before any filter
+  function noteOn(listed, events, { truncated, read } = {}) {
+    const say = [];
+    if (listed.length < events.length) say.push(`The list shows ${listed.length} of ${events.length} events; counts covers all ${events.length}. Ask again with skip to read further.`);
+    if (truncated && read && read.length) say.push(`Not everything could be read: Okta had more events than one search may fetch, so this goes back to ${read.reduce((a, e) => (e.published < a ? e.published : a), read[0].published)} only. Older events are missing from the counts too.`);
+    return say.length ? { note: say.join(" ") } : {};
+  }
+
   function queryEvents(i, windowMs) {
     i = i || {}; const lc = s => String(s || "").toLowerCase();
     const min = windowMs ? Date.now() - windowMs : 0;
@@ -114,14 +154,15 @@ function createTools(d) {
       if (new Date(e.published).getTime() < min) break;
       const res = e.outcome && e.outcome.result;
       if (i.app && !lc(appOf(e)).includes(lc(i.app))) continue;
+      if (i.ip && lc(e.ip) !== lc(i.ip).trim()) continue;
       if (i.user && !loginsOf(e).some(u => lc(u).includes(lc(i.user)))) continue;
       if (i.eventType && !lc(e.eventType).includes(lc(i.eventType))) continue;
       if (i.reasonContains && !lc((e.outcome && e.outcome.reason) || e.displayMessage).includes(lc(i.reasonContains))) continue;
       if (i.result === "ANY_FAILURE") { if (!isFail(e)) continue; } else if (i.result && res !== i.result) continue;
       hits.push(e);
     }
-    const lim = Math.min(15, Math.max(1, +i.limit || 10));
-    return Object.assign({ totalMatches: hits.length }, knownIn(hits), { events: hits.slice(0, lim).map(e => row(e, { time: e.published, result: e.outcome && e.outcome.result, eventType: e.eventType, app: appOf(e), user: userOf(e), reason: (e.outcome && e.outcome.reason) || null, ip: e.ip, city: e.city, country: e.country })) });
+    const list = part(hits, i, 10);
+    return Object.assign({ totalMatches: hits.length }, knownIn(hits), noteOn(list, hits), { counts: countsOf(hits, { people: true }), events: list.map(e => row(e, { time: e.published, result: e.outcome && e.outcome.result, eventType: e.eventType, app: appOf(e), user: userOf(e), reason: (e.outcome && e.outcome.reason) || null, ip: e.ip, city: e.city, country: e.country })) });
   }
 
   // find apps by name (inventory first, then apps seen in events)
@@ -143,14 +184,15 @@ function createTools(d) {
     if (names.length > 1) return { error: "Several apps match that name. Ask which one is meant.", matches: names.slice(0, 10) };
     const days = Math.min(90, Math.max(1, +i.days || 7));
     const r = await d.searchApp(m.map(x => x[0]).slice(0, 3), days);
+    const events = atIp(r.events, i.ip), list = part(events, i, 10);
     const tally = (arr, f) => { const mm = new Map(); for (const x of arr) { const k = f(x); if (k != null) mm.set(k, (mm.get(k) || 0) + 1); } return [...mm].sort((a, b) => b[1] - a[1]); };
-    const reasons = tally(r.events, reasonOf).slice(0, 8).map(([reason, count]) => {
-      const same = r.events.filter(e => reasonOf(e) === reason), known = same.filter(ruleOf).length;
+    const reasons = tally(events, reasonOf).slice(0, 8).map(([reason, count]) => {
+      const same = events.filter(e => reasonOf(e) === reason), known = same.filter(ruleOf).length;
       return Object.assign({ reason, count, people: countPeople(same) }, known ? { known } : {});
     });
-    return Object.assign({ app: names[0], searchedDays: days, errorsFound: r.count, peopleAffected: countPeople(r.events) }, knownIn(r.events), { truncatedByLimit: r.truncated, topReasons: reasons,
-      topEventTypes: tally(r.events, e => e.eventType).slice(0, 5).map(([type, count]) => ({ type, count })),
-      latest: r.events.slice(0, 10).map(e => row(e, { time: e.published, result: e.outcome && e.outcome.result, eventType: e.eventType, user: userOf(e), reason: (e.outcome && e.outcome.reason) || null, ip: e.ip, city: e.city, country: e.country })) });
+    return Object.assign({ app: names[0], searchedDays: days, errorsFound: i.ip ? events.length : r.count, peopleAffected: countPeople(events) }, knownIn(events), noteOn(list, events, { truncated: r.truncated, read: r.events }), { truncatedByLimit: r.truncated, topReasons: reasons,
+      counts: countsOf(events, { people: true }),
+      latest: list.map(e => row(e, { time: e.published, result: e.outcome && e.outcome.result, eventType: e.eventType, user: userOf(e), reason: (e.outcome && e.outcome.reason) || null, ip: e.ip, city: e.city, country: e.country })) });
   }
 
   // A classic compromised-credential signature: a run of failed/denied sign-in attempts immediately followed by
@@ -172,8 +214,10 @@ function createTools(d) {
     const totalFound = ev.length;
     const suspiciousPatterns = security.successAfterFailures(ev);   // computed before errors_only strips the SUCCESS rows out
     if (i.errors_only) ev = ev.filter(isFail);
-    return Object.assign({ searchedDays: days, totalAboutThisPerson: totalFound }, knownIn(ev), { shown: Math.min(15, ev.length), truncatedByLimit: r.truncated, suspiciousPatterns,
-      events: ev.slice(0, 15).map(e => row(e, { time: e.published, result: e.outcome && e.outcome.result, eventType: e.eventType, app: appOf(e), reason: (e.outcome && e.outcome.reason) || null, ip: e.ip, city: e.city, country: e.country })) });
+    ev = atIp(ev, i.ip);
+    const list = part(ev, i);
+    return Object.assign({ searchedDays: days, totalAboutThisPerson: totalFound, matching: ev.length }, knownIn(ev), noteOn(list, ev, { truncated: r.truncated, read: r.events }), { shown: list.length, truncatedByLimit: r.truncated, suspiciousPatterns,
+      counts: countsOf(ev), events: list.map(e => row(e, { time: e.published, result: e.outcome && e.outcome.result, eventType: e.eventType, app: appOf(e), reason: (e.outcome && e.outcome.reason) || null, ip: e.ip, city: e.city, country: e.country })) });
   }
 
   async function assistantSuspiciousActivity(i) {
@@ -229,9 +273,17 @@ function createTools(d) {
     catch (err) { return { error: "osctrl query failed: " + String(err.message || err).slice(0, 200) }; }
   }
 
+  // the same three for every search that gives a list of events
+  const READ_ON = {
+    ip: { type: "string", description: "Only events from this exact IP address" },
+    limit: { type: "number", description: "How many events to list, 1-" + LIST_MAX },
+    skip: { type: "number", description: "Leave out this many of the newest events, to read further back in the list" }
+  };
+  const COUNTS = " counts covers EVERY matching event, not only the listed ones: per ip (with place, failed, succeeded, first and last time), reason, app, event type and day (UTC). Use counts for how many, how often, from where and since when; the list is only there for examples.";
+
   return [{
     name: "query_events",
-    description: "Search the live Okta System Log events held by the dashboard. Returns up to 15 most recent matches (time, result, eventType, app, user, reason, ip, city, country) plus the total match count.",
+    description: "Search the live Okta System Log events held by the dashboard. Returns the total match count, counts, and the most recent matches (10 unless you set limit: time, result, eventType, app, user, reason, ip, city, country)." + COUNTS + " Here also per person.",
     input_schema: {
       type: "object",
       properties: {
@@ -240,31 +292,33 @@ function createTools(d) {
         result: { type: "string", enum: ["FAILURE", "DENY", "ERROR", "SUCCESS", "ANY_FAILURE"] },
         eventType: { type: "string", description: "Substring of eventType, e.g. provision" },
         reasonContains: { type: "string" },
-        limit: { type: "number" }
+        ...READ_ON
       }
     },
     run: (i, ctx) => queryEvents(i, ctx.windowMs)
   }, {
     name: "lookup_app_errors",
-    description: "Search Okta's System Log LIVE for the failures and denies of one APP over the last N days (default 7, max 90). Prefer this for questions about a specific app (why is Salesforce failing?). Returns the error count, top reasons with how many people each affects, and the 10 latest errors.",
+    description: "Search Okta's System Log LIVE for the failures and denies of one APP over the last N days (default 7, max 90). Prefer this for questions about a specific app (why is Salesforce failing?). Returns the error count, top reasons with how many people each affects, counts, and the 10 latest errors." + COUNTS + " Here also per person.",
     input_schema: {
       type: "object",
       properties: {
         app: { type: "string", description: "App name, e.g. Salesforce" },
-        days: { type: "number", description: "How far back to search (1-90, default 7)" }
+        days: { type: "number", description: "How far back to search (1-90, default 7)" },
+        ...READ_ON
       },
       required: ["app"]
     },
     run: assistantAppLookup
   }, {
     name: "lookup_user_events",
-    description: "Search Okta's System Log LIVE for one person (email, username or name) over the last N days (default 7, max 90). Prefer this for any question about a specific user: it reaches events the dashboard has not loaded. Returns up to 15 most recent events about that person (each with its ip, city, country), plus how many were found, plus suspiciousPatterns: a server-computed list of times a run of sign-in failures was immediately followed by a SUCCESS from a different place — the strongest single signal of a compromised credential. Trust this field over eyeballing the event list yourself.",
+    description: "Search Okta's System Log LIVE for one person (email, username or name) over the last N days (default 7, max 90). Prefer this for any question about a specific user: it reaches events the dashboard has not loaded. Returns how many events were found, counts, the 15 most recent events about that person (each with its ip, city, country), and suspiciousPatterns: a server-computed list of times a run of sign-in failures was immediately followed by a SUCCESS from a different place — the strongest single signal of a compromised credential. Trust this field over eyeballing the event list yourself." + COUNTS,
     input_schema: {
       type: "object",
       properties: {
         user: { type: "string", description: "Email, username or name" },
         days: { type: "number", description: "How far back to search (1-90, default 7)" },
-        errors_only: { type: "boolean", description: "Only failures, denies and errors" }
+        errors_only: { type: "boolean", description: "Only failures, denies and errors" },
+        ...READ_ON
       },
       required: ["user"]
     },
