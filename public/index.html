@@ -2346,15 +2346,17 @@ function otherDetail(x){
 S.sa={rules:null,loading:false,timer:null,all:false,full:new Set(),asking:"",askErr:"",edit:false,saving:false,saveErr:"",draft:{text:"",from:""},form:{name:"",permissions:"",purpose:""},busy:false,err:"",out:null};
 async function loadSlackRules(){
   if(S.sa.loading) return; S.sa.loading=true;
-  try{ const r=await fetch("api/slack-apps"), j=await r.json().catch(()=>({})); S.sa.rules= r.ok? j : {error:j.error||("HTTP "+r.status)}; }catch(e){ S.sa.rules={error:e.message}; }
-  S.sa.loading=false; drawSlackApps(); drawer.refresh("slackreq"); slackAppsLater();
+  try{ const r=await fetch("api/slack-apps"), j=await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error||("HTTP "+r.status)); S.sa.rules=j; }
+  catch(e){ const was=S.sa.rules||{}, q=was.requests; S.sa.rules={...was,error:e.message,requests:q&&{...q,problem:"Sightline could not be reached just now."}}; }      // what was read before stays: trouble is never "nothing is waiting"
+  S.sa.loading=false; drawSlackApps(); slackAppsLater();
 }
 // what waits in Slack renews itself while the page is open, more often while Iris is on one. Only that part is drawn again: someone may be typing below it
 function slackAppsLater(){
-  clearTimeout(S.sa.timer); const q=S.sa.rules&&S.sa.rules.requests; if(!q||!q.connected) return;
+  clearTimeout(S.sa.timer); S.sa.timer=null; const q=S.sa.rules&&S.sa.rules.requests; if(!q||!q.connected) return;
   S.sa.timer=setTimeout(async()=>{
+    S.sa.timer=null;
     if(S.view!=="integrations"||integSub()!=="slack-apps"||!$("#saPage")) return;
-    if(!document.hidden&&!S.sa.loading) try{ const r=await fetch("api/slack-apps"); if(r.ok){ const j=await r.json(); S.sa.rules.requests=j.requests; drawSlackWaiting(); drawer.refresh("slackreq"); } }catch(_){}      // no answer: the next try is on its way
+    if(!document.hidden&&!S.sa.loading) try{ const r=await fetch("api/slack-apps"); if(r.ok){ const j=await r.json(); S.sa.rules.requests=j.requests; drawSlackWaiting(); } }catch(_){}      // no answer: the next try is on its way
     slackAppsLater();
   },q.items.some(i=>i.state==="checking")? 2000 : 20000);
 }
@@ -2367,7 +2369,7 @@ function renderSlackApps(el){
       '<label class="fl">What it asks for<textarea id="saPerms" class="ptxt" placeholder="Paste its permissions (like chat:write), its manifest, or its install link.">'+esc(f.permissions)+'</textarea></label>'+
       '<label class="fl">What it is for<textarea id="saWhy" class="ptxt" maxlength="3000" placeholder="What does it do, in which channels, and does it keep messages?">'+esc(f.purpose)+'</textarea></label>'+
       '<div class="rbar"><button class="primary" id="saGo" type="button">Check this app</button><span class="hint" id="saFormErr" role="status"></span></div></div><div id="saOut"></div><div class="card idcard" id="saRules"></div></div>'; }
-  if(S.sa.rules===null) loadSlackRules(); else slackAppsLater(); drawSlackApps();
+  if(S.sa.rules===null) loadSlackRules(); else if(!S.sa.timer) slackAppsLater(); drawSlackApps();      // a timer that runs is left alone: this is called every few seconds while history loads
 }
 function drawSlackApps(){
   if(!$("#saPage")) return; const x=integList().find(i=>i.id==="slack-apps"), r=S.sa.rules, have=!!(r&&r.configured);
@@ -2379,7 +2381,7 @@ function drawSlackApps(){
 function slackReqSays(i,have){
   const chip=(c,t)=>'<span class="st '+c+'">'+esc(t)+'</span>';
   if(i.state==="checking") return chip("off","Iris is looking\u2026"); if(i.state==="problem") return chip("expired","Could not be checked");
-  return i.answer? chip({green:"approved",yellow:"expired",red:"flagged"}[i.answer.light]||"expired",i.answer.title)+(i.old? '<div class="gsub">By older rules</div>' : "") : chip("off",have? "Waiting for Iris" : "Not checked");
+  return i.answer? chip({green:"approved",yellow:"expired",red:"flagged"}[i.answer.light]||"expired",i.answer.title)+(i.old? '<div class="gsub">By older rules</div>' : "")+(i.answer.irisProblem? '<div class="gsub">Iris could not be asked yet</div>' : "") : chip("off",have? "Waiting for Iris" : "Not checked");
 }
 function drawSlackWaiting(){
   const el=$("#saWaiting"), r=S.sa.rules, q=r&&r.requests; if(!el) return; el.hidden=!q; if(!q) return; const back=keepRow(el), head='<h3>Waiting in Slack'+(q.connected&&q.items.length? ' ('+fmtN(q.items.length)+(q.more? "+" : "")+')' : "")+'</h3>';
@@ -2388,7 +2390,7 @@ function drawSlackWaiting(){
   put(el,head+'<p class="hint">'+(q.lastRead||q.problem? read : "Reading them from Slack\u2026 ")+'Iris looks at each new one by herself: what the app and the person wrote goes to Anthropic for that, but not who asked. You approve or deny it in Slack.</p>'+
     (q.problem? '<div class="gwarn" style="margin-top:12px">'+esc(q.problem)+(q.items.length? " So this list may not be complete." : "")+'</div>' : "")+(q.items.length&&!r.configured? '<div class="gwarn" style="margin-top:12px">Add Security\u2019s rules below, then Iris can check these.</div>' : "")+
     (shown.length? '<table class="satab sareqs"><thead><tr><th>App</th><th>Asked by</th><th>When</th><th>What Iris says</th></tr></thead><tbody>'+shown.map(i=>'<tr '+rowAttrs("slackreq",i.id)+'><td><span class="uchev" aria-hidden="true"></span>'+esc(i.name)+'</td><td>'+esc(i.by.name||i.by.email||"\u2014")+'</td><td>'+(i.askedAt? esc(ago(Date.now()-Date.parse(i.askedAt))) : "\u2014")+'</td><td>'+slackReqSays(i,r.configured)+'</td></tr>').join("")+'</tbody></table>'
-      : q.lastRead&&!q.problem? '<div class="empty">Nothing is waiting in Slack.</div>' : "")+(q.items.length>shown.length? '<div class="rbar"><button class="ghost" id="saMore" type="button">Show all '+fmtN(q.items.length)+'</button></div>' : "")); back();
+      : q.lastRead&&!q.problem? '<div class="empty">Nothing is waiting in Slack.</div>' : "")+(q.items.length>shown.length? '<div class="rbar"><button class="ghost" id="saMore" type="button">Show all '+fmtN(q.items.length)+'</button></div>' : "")); back(); drawer.refresh("slackreq");
 }
 drawer.register("slackreq",{ redraw:drawSlackWaiting, gone:"This one is not waiting any more. It was answered in Slack, or taken back.", opened(){ S.sa.askErr=""; }, click(ev,key){ if(ev.target.closest("[data-sareq]")) slackReqAgain(key); else if(ev.target.closest("[data-sadet]")){ slackMoreToggle(key); drawer.refresh("slackreq"); } },
   content(key){ const q=S.sa.rules&&S.sa.rules.requests, i=q&&q.items.find(x=>x.id===key); return i? {title:i.name,sub:"Slack app request",body:slackReqDetail(i)} : null; } });
@@ -2404,7 +2406,7 @@ async function slackReqAgain(id){
   if(S.sa.asking) return; S.sa.asking=id; S.sa.askErr=""; drawer.refresh("slackreq");
   try{ const r=await fetch("api/slack-apps/requests/check",{method:"POST",headers:polHeaders(),body:JSON.stringify({id})}), j=await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error||("HTTP "+r.status)); S.sa.rules.requests=j; }
   catch(e){ S.sa.askErr=e.message||String(e); }
-  S.sa.asking=""; drawSlackWaiting(); drawer.refresh("slackreq"); slackAppsLater();
+  S.sa.asking=""; drawSlackWaiting(); slackAppsLater();
 }
 function slackRulesCard(r){
   const head='<h3>Security\u2019s rules</h3>';
@@ -2422,16 +2424,16 @@ const SA_FEW=3;
 function slackAppAnswer(a){ return '<div class="card idcard saans" role="region" aria-label="The answer" tabindex="-1" id="saAnswer">'+slackAppShort(a)+'<div class="rbar">'+slackMoreButton("form")+'</div>'+(S.sa.full.has("form")? slackAppMore(a) : "")+'</div>'; }
 function slackMoreButton(key){ const on=S.sa.full.has(key); return '<button class="ghost" type="button" data-sadet="'+esc(key)+'" aria-expanded="'+on+'">'+(on? "Hide the details" : "Show the details")+'</button>'; }
 function slackMoreToggle(key){ if(!S.sa.full.delete(key)) S.sa.full.add(key); }
-function slackAppLists(a){ return [["Why it won\u2019t pass",a.breaks.map(b=>'<b>'+esc(b.rule)+'.</b> '+esc(b.why))],["What a person has to look at",(a.irisProblem? a.unsure.slice(0,-1) : a.unsure).map(esc)],[a.verdict==="no"? "What would have to be different" : "What they need to change or tell us",a.toFix.map(esc)],["Another way to do it",a.otherWay.map(esc)]]; }
+function slackAppLists(a){ return [["Why it won\u2019t pass",a.breaks.map(b=>'<b>'+esc(b.rule)+'.</b> '+esc(b.why))],["What a person has to look at",a.unsure.map(esc)],[a.verdict==="no"? "What would have to be different" : "What they need to change or tell us",a.toFix.map(esc)],["Another way to do it",a.otherWay.map(esc)]]; }
 const slackAppList=(title,xs)=>xs.length? '<h4>'+esc(title)+'</h4><ul class="salist">'+xs.map(x=>'<li>'+x+'</li>').join("")+'</ul>' : "";
 function slackAppShort(a){
   const n=l=>a.scopes.filter(x=>x.light===l), all=a.scopes.length, WORDS=[["red","normally refused"],["unknown","not in the rules"],["yellow","to be reviewed by Security"],["green","in the lightest group"]].filter(w=>n(w[0]).length);
-  const counts=fmtN(all)+(all===1? " permission" : " permissions")+(WORDS.length===1? ", "+(all===1? "" : "all ")+WORDS[0][1] : ": "+WORDS.map(w=>n(w[0]).length+" "+w[1]).join(", "))+".";
+  const counts=fmtN(all)+(all===1? " permission" : " permissions")+(WORDS.length===1? ", "+(all===1? "" : "all ")+WORDS[0][1] : ": "+WORDS.map(w=>n(w[0]).length+" "+w[1]).join(", "))+".", me=a.scopes.filter(x=>x.as==="user").length;
   const names=(l,t)=>{ const xs=n(l); return xs.length? '<p>'+t+': '+xs.slice(0,6).map(x=>'<code>'+esc(x.scope)+'</code>').join(", ")+(xs.length>6? " and "+(xs.length-6)+" more" : "")+'.</p>' : ""; };
   return '<div class="saverd '+a.light+'"><h3>'+esc(a.title)+'</h3><span>'+esc(a.app)+'</span></div>'+(a.whatItIs? '<p>'+esc(a.whatItIs)+(a.knownFrom==="general"? ' <span class="gsub">This is Iris\u2019s general knowledge, not from the request.</span>' : "")+'</p>' : "")+'<p>'+esc(a.say)+(a.summary? " "+esc(a.summary) : "")+'</p>'+
-    (a.irisProblem? '<div class="gwarn">Iris could not look at what the app is for: '+esc(a.irisProblem)+'. Only its permissions were checked.</div>' : "")+
+    (a.irisProblem? '<div class="gwarn">Iris could not be asked: '+esc(a.irisProblem)+'.</div>' : "")+
     slackAppLists(a).map(([t,xs])=>slackAppList(t,xs.length>SA_FEW? xs.slice(0,SA_FEW).concat('<span class="gsub">'+(xs.length-SA_FEW)+' more in the details</span>') : xs)).join("")+
-    '<h4>What it asks for</h4>'+(n("red").length===all? "" : '<p>'+counts+'</p>')+names("red","Normally refused");      // the ones that are not in the rules are named above, for a person to look at
+    '<h4>What it asks for</h4>'+(n("red").length===all? "" : '<p>'+counts+'</p>')+names("red","Normally refused")+(me? '<p>'+fmtN(me)+" of them act"+(me===1? "s" : "")+' as the person who adds it.</p>' : "")+(a.needs.length&&a.verdict!=="no"? '<p class="hint">What Security wants for this group is in the details.</p>' : "");      // the ones that are not in the rules are named above, for a person to look at
 }
 function slackAppMore(a){
   return slackAppLists(a).filter(l=>l[1].length>SA_FEW).map(l=>slackAppList(l[0]+": all of it",l[1])).join("")+
@@ -2457,9 +2459,9 @@ function slackAppsClick(t){
   if(t.closest("#saAnswer [data-sadet]")){ slackMoreToggle("form"); drawSlackApps(); const b=$("#saAnswer [data-sadet]"); if(b) b.focus(); return true; }
   if(t.closest("#saMore")){ S.sa.all=true; drawSlackWaiting(); return true; }
   if(t.closest("#saSave")){ slackRulesSave(); return true; }
-  if(t.closest("#saAgain")){ S.sa.rules=null; drawSlackApps(); loadSlackRules(); return true; }
+  if(t.closest("#saAgain")){ loadSlackRules(); return true; }
   if(t.closest("#saNew")||t.closest("#saKeep")){ S.sa.edit=!!t.closest("#saNew"); S.sa.saveErr=""; S.sa.draft={text:"",from:""}; drawSlackApps(); const b=$(S.sa.edit? "#saText" : "#saNew"); if(b) b.focus(); return true; }
-  if(t.closest("#saGone")){ openConfirm("Remove Security\u2019s rules","Slack apps can no longer be checked until someone adds the rules again.","Remove",async()=>{ await policyCall("DELETE","/slack-rules?v="+S.policy.meta.version); S.sa.out=null; S.sa.full.delete("form"); S.sa.edit=false; await loadSlackRules(); }); return true; }
+  if(t.closest("#saGone")){ openConfirm("Remove Security\u2019s rules","Slack apps can no longer be checked until someone adds the rules again.","Remove",async()=>{ await policyCall("DELETE","/slack-rules?v="+polV()+"&why="+encodeURIComponent("Removed Security\u2019s rules for Slack apps")); S.sa.out=null; S.sa.full.delete("form"); S.sa.edit=false; await loadSlackRules(); }); return true; }
   return false;
 }
 function slackAppsInput(t){ const f=S.sa.form, d=S.sa.draft; if(t.id==="saName") f.name=t.value; else if(t.id==="saPerms") f.permissions=t.value; else if(t.id==="saWhy") f.purpose=t.value; else if(t.id==="saText") d.text=t.value; else if(t.id==="saFrom") d.from=t.value; else return false; return true; }

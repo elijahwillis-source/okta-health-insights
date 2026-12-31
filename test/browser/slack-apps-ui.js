@@ -33,7 +33,7 @@ const TESTS = {
     ok("the document went to the server once, whole, with its version", sent.length === 2 && sent[1][0] === "PUT" && sent[1][1].text === std.text && sent[1][1].from === "Made-up rules, version 1");
     await page.click("#saNew"); await t.quiet(); ok("a newer version can be pasted later, or not after all", await page.locator("#saText").isVisible()); await page.click("#saKeep"); await t.quiet(); ok("... then nothing changes", !await page.locator("#saText").count() && sent.length === 2);
     t.w.save = (how, b, u) => { sent.push([how, u.search]); t.w.slackRules = null; return null; };
-    await page.click("#saGone"); await page.click("#cYes"); await t.quiet(); ok("removing them asks first, then the page asks for rules again", sent[2][0] === "DELETE" && await page.locator("#saText").isVisible() && await page.locator("#saForm").isHidden());
+    await page.click("#saGone"); await page.click("#cYes"); await t.quiet(); ok("removing them asks first, then the page asks for rules again", sent[2][0] === "DELETE" && /why=.{10,}/.test(sent[2][1]) && await page.locator("#saText").isVisible() && await page.locator("#saForm").isHidden());
     ok("no errors in the page", t.errors.length === 0, t.errors); await t.close();
   },
   async "checking an app"() {
@@ -60,6 +60,7 @@ const TESTS = {
     ok("won't pass: which rule and why", /Won’t pass/.test(s) && /Watching People/.test(s) && /It reads all channels all day\./.test(s), s);
     await more(t, "#saOut"); s = await says(); ok("... and no paperwork for something that cannot pass, not even in the details", !/What Security wants/.test(s), s);
     ok("... a permission that the rules do not mention is marked as that", /Not in the rules/.test(s)); ok("what Iris knows from elsewhere is marked as that", /general knowledge/.test(s), s);
+    judge = iris(); await fill(t, "Me", '{"oauth_config":{"scopes":{"user":["chat:write"]}}}', "Posts as me when I ask."); await t.quiet(); s = await says(); ok("a permission that acts as the person is said in the short answer", /1 of them acts as the person who adds it/.test(s), s);
     judge = async () => { throw new Error("Claude is busy right now, try again in a minute"); }; await fill(t, "Helper", "chat:write", "Posts a line when a build fails."); await t.quiet(); await shot(page, "7-no-iris"); s = await says();
     ok("Iris is not there: ask Security, never good to approve, and why", /Ask Security/.test(s) && /Claude is busy/.test(s) && !/Good to approve/.test(s), s);
     await fill(t, "Helper", "it posts things", "Posts a line when a build fails."); await t.quiet();
@@ -90,15 +91,18 @@ const TESTS = {
     ok("one that was not looked at yet says so, and one that could not be checked too", /Waiting for Iris/.test(await row(3)) && /Could not be checked/.test(await row(4)), [await row(3), await row(4)]); ok("an answer from older rules is marked", /older rules/.test(await row(5)), await row(5));
     await page.click('#saWaiting tr[data-key="Ar2"]'); await t.quiet(); await shot(page, "10-one-request"); let d = await text(page, "#itemDrawer");
     ok("a click shows the short answer in the panel: who, why, the advice", /sam2@example\.com/.test(d) && /For the builds, please\./.test(d) && /find another way/.test(d) && /Invite the app to the one channel/.test(d) && /Normally refused: chat:write\.public/.test(d), d); ok("... all of it fits without scrolling", await page.evaluate(() => { const b = document.querySelector("#idBody"); return b.scrollHeight <= b.clientHeight + 1; }), await page.evaluate(() => { const b = document.querySelector("#idBody"); return [b.scrollHeight, b.clientHeight]; }));
-    ok("... and not the rest", !/app2\.example\.com/.test(d) && !/What Security wants/.test(d), d);
+    ok("... it says that there is more to know: what Security wants", /What Security wants .*in the details/.test(d), d);
+    ok("... and not the rest", !/app2\.example\.com/.test(d) && !/A plan to undo it/.test(d), d);
     ok("... that it was refused before", /refused before/i.test(d), d); ok("... and that the answer itself is given in Slack", /Approve or deny it in Slack/.test(d), d);
-    await more(t, "#itemDrawer"); d = await text(page, "#itemDrawer"); await shot(page, "10b-one-request-details"); ok("the details: the app's own words, what Security wants, every permission", /The app says ?Posts a line when a build fails/.test(d) && /What Security wants/.test(d) && await page.locator("#idBody tbody tr").count() === 1, d);
+    await more(t, "#itemDrawer"); d = await text(page, "#itemDrawer"); await shot(page, "10b-one-request-details"); ok("the details: the app's own words, what Security wants, every permission", /The app says ?Posts a line when a build fails/.test(d) && /A plan to undo it/.test(d) && await page.locator("#idBody tbody tr").count() === 1, d);
     ok("only Slack's own page is a link; the app's own address is just text", await page.locator("#itemDrawer a").evaluateAll(a => a.map(x => x.href).join()) === "https://slack.com/apps/A2" && /app2\.example\.com/.test(d));
     ok("nothing in the panel is wider than the panel", await page.evaluate(() => { const b = document.querySelector("#idBody"); return b.scrollWidth <= b.clientWidth + 1; }));
     let asked = null, go; w.again = b => { asked = b; w.requests = inbox([list[0], Object.assign({}, list[1], { state: "checking" }), ...list.slice(2)]); return w.requests; }; await page.click("#itemDrawer [data-sareq]"); await t.quiet();
     ok("check again asks for this one, and says that it is on it", asked && asked.id === "Ar2" && /looking/.test(await row(2)) && await page.locator("#itemDrawer [data-sareq]").isDisabled(), [asked, await row(2)]);
     w.requests = inbox([list[0], await one(2, "done"), ...list.slice(2)]); await page.waitForFunction(() => /Good to approve/.test(document.querySelector("#itemDrawer").textContent), null, { timeout: 8000 }); ok("... and the new answer comes by itself, in the list and in the panel", /Good to approve/.test(await row(2)));
-    w.requests = inbox([list[0]]); await again(); ok("answered in Slack meanwhile: the panel says so", /not waiting any more/.test(await text(page, "#idBody")), await text(page, "#idBody"));
+    w.slackRules = { fail: "x", status: 502 }; await page.evaluate(() => { location.hash = "#/integrations"; }); await t.quiet(); await page.click('a.icard[href="#/integrations/slack-apps"]'); await t.quiet(); await page.evaluate(() => { location.hash = "#/integrations/slack-apps?x"; }); await t.quiet();
+    ok("Sightline itself cannot be reached for a moment: the list and the open answer stay", /App 1/.test(await box()) && /App 2/.test(await box()) && !/not waiting any more/.test(await text(page, "#idBody")), [await box(), await text(page, "#idBody")]); w.slackRules = RULES;
+    w.requests = inbox([list[0]]); await again(); await page.waitForFunction(() => !/App 2/.test(document.querySelector("#saWaiting").textContent), null, { timeout: 25000 }); ok("answered in Slack meanwhile: the panel says so", /not waiting any more/.test(await text(page, "#idBody")), await text(page, "#idBody"));
     w.again = () => ({ fail: "Too many checks in a minute. Wait a moment.", status: 429 }); await page.click('#saWaiting tr[data-key="Ar1"]'); await t.quiet(); await page.click("#itemDrawer [data-sareq]"); await t.quiet(); ok("a refusal is said where the button is", /Too many checks/.test(await text(page, "#itemDrawer")));
     w.requests = inbox([await one(1, "done", { name: "<img src=x onerror=alert(1)>", description: "<b>x</b>", message: "<script>1</script>", by: { name: "<i>y</i>", email: "" }, homepage: "https://x.example.com/<b>" })]); await again(); if (await page.locator("#idBody [data-sadet][aria-expanded=false]").count()) await more(t, "#itemDrawer");
     ok("whatever an app calls itself is shown as text", await page.locator("#saWaiting img, #saWaiting i, #itemDrawer img, #itemDrawer i, #idBody script").count() === 0 && /<img src=x/.test(await row(1)));
@@ -107,6 +111,12 @@ const TESTS = {
     ok("no errors in the page", t.errors.length === 0, t.errors); await t.close();
     const m = await open({ world: { slackRules: RULES, requests: inbox(list) }, view: PAGE, width: 390, height: 800 }); await m.quiet(); await shot(m.page, "11-waiting-phone");
     const wide = await m.page.evaluate(() => [...document.querySelectorAll("#saPage *")].filter(e => e.getBoundingClientRect().right > innerWidth + 1).map(e => e.tagName + "." + e.className)); ok("on a phone the list fits", wide.length === 0, wide.slice(0, 6)); await m.close();
+  },
+  async "news while the page is busy"() {
+    const inbox = n => ({ connected: true, problem: null, lastRead: new Date(NOW).toISOString(), more: false, items: Array.from({ length: n }, (_, i) => ({ id: "Ar" + i, name: "App " + i, description: "", homepage: null, directory: null, madeBy: "us", by: { name: "Sam", email: "" }, team: "", message: "", askedAt: null, before: null, permissions: 1, state: "checking", answer: null, old: false, problem: null, checkedAt: null })) });
+    const t = await open({ world: { slackRules: RULES, requests: inbox(1) }, view: PAGE }), { page, w } = t; await t.quiet(); w.requests = inbox(2);
+    for (let i = 0; i < 9; i++) { await page.getByRole("button", { name: i % 2 ? "3 days" : "24 hours", exact: true }).click(); await new Promise(r => setTimeout(r, 500)); }
+    ok("the page is drawn again and again (history is loading): a new request still shows up", /App 1/.test(await text(page, "#saWaiting")), await text(page, "#saWaiting")); await t.close();
   },
   async "news while someone is typing"() {
     const t = await open({ world: { slackRules: null, requests: { connected: true, problem: null, lastRead: new Date(NOW).toISOString(), more: false, items: [{ id: "Ar1", name: "App 1", description: "", homepage: null, directory: null, madeBy: "us", by: { name: "Sam", email: "" }, team: "", message: "", askedAt: null, before: null, permissions: 1, state: "checking", answer: null, old: false, problem: null, checkedAt: null }] } }, view: PAGE }), { page, w } = t; await t.quiet();

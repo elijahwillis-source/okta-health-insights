@@ -159,8 +159,8 @@ function createPolicy(opts) {
     },
     removeSlackStandard(actor, baseVersion, why) {
       return change(actor, baseVersion, () => {
-        if (!state.slackStandard) throw err(404, "There are no Slack rules to remove.");
-        const before = aboutStandard(state.slackStandard); state.slackStandard = null; audit(actor, "slackrules.remove", "slack-rules", before, null, str(why, LIMITS.why)); return {};
+        if (!state.slackStandard) throw err(404, "There are no Slack rules to remove."); const reason = needWhy(why);
+        const before = aboutStandard(state.slackStandard); state.slackStandard = null; audit(actor, "slackrules.remove", "slack-rules", before, null, reason); return {};
       });
     },
     geoRulesEnabled() { return state.geoRules.filter(r => r.enabled); },
