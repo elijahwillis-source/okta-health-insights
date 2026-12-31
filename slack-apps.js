@@ -166,7 +166,8 @@ function decide({ scopes, never, review, unstated, cut, maybe = [], odd = 0 }) {
 // a token or a secret somebody pasted by accident stays here
 const noSecrets = s => s.replace(/\bxox[a-z](?:\.xox[a-z])?-[\w-]+|\bxapp-[\w-]+|\b[0-9a-f]{32,}\b/gi, "[removed]");
 const FORM_CHARS = 3000, REQUEST_CHARS = 9000;      // how much Iris reads about the use: from a form, and from a request in Slack (slack-requests.js keeps less than that)
-function createAppCheck({ standard, judge, record = () => {} }) {
+// company(): what our own Slack is called, or "". Without it Iris takes our own product for a stranger's
+function createAppCheck({ standard, judge, record = () => {}, company = () => "" }) {
   // fromSlack: { scopes: [{ scope, as }], unstated, cut } when the request came from Slack itself (slack-requests.js), so its list is exact. Never taken from a form.
   async function check(form, actor, fromSlack) {
     form = form || {};
@@ -177,7 +178,7 @@ function createAppCheck({ standard, judge, record = () => {} }) {
     const read = fromSlack ? { scopes: fromSlack.scopes } : scopesIn(pasted), wants = read.scopes; if (!wants.length) throw problem(400, "I found no Slack permissions in that text. They look like chat:write or channels:history. Paste the list, the app\u2019s manifest, or its install link.");
     const std = readStandard(saved.text), scopes = checkScopes(wants, std);
     let review = null, irisProblem = null;
-    try { review = await judge({ app, purpose, pasted: noSecrets(pasted).slice(0, 6000), scopes, never: std.never, standard: saved.text }); }
+    try { review = await judge({ app, purpose, pasted: noSecrets(pasted).slice(0, 6000), scopes, never: std.never, standard: saved.text, company: company() }); }
     catch (err) { irisProblem = String(err.message || err).slice(0, 200); }
     const d = decide({ scopes, never: std.never, review, unstated: !!(fromSlack && fromSlack.unstated), cut: all.length > purpose.length || !!(fromSlack && fromSlack.cut), maybe: read.maybe, odd: read.odd }), top = scopes.filter(s => s.tier !== null).reduce((a, s) => (a === null || s.tier > a ? s.tier : a), null), group = std.tiers.find(t => t.n === top);
     record({ app, verdict: d.verdict, title: d.title, scopes: scopes.map(s => s.scope), actor });

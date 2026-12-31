@@ -104,6 +104,7 @@ const names = r => r.scopes.map(s => s.scope).join(" ");
     ok("... and which version of the rules it was held against", r.rules.from === "Made up, v1" && r.rules.savedAt === "2026-12-01T00:00:00.000Z");
     ok("Iris got the rules, the app and what each permission already counts as", asked[0].standard === std.text && asked[0].purpose === form.purpose && asked[0].scopes[0].group === "Tier 1 – Everyday (quick look)" && asked[0].never.length === 3);
     ok("it is written down who checked what, and the outcome, without the rules or the purpose", wrote.length === 1 && wrote[0].app === "Helper" && wrote[0].verdict === "ok" && wrote[0].actor === actor && !/build fails|Watching/.test(JSON.stringify(wrote)), wrote); }
+  { await make({ company: () => "Example" }).check(form, actor); ok("she is told what our own company's Slack is called, also for an app somebody pasted", asked[asked.length - 1].company === "Example" && asked[0].company === "", asked[asked.length - 1].company); }
   { const r = await make({ judge: async () => { throw new Error("Claude is busy right now"); } }).check(form, actor);
     ok("Iris is not there: the permissions are still checked, and it says what was not", r.verdict === "ask" && r.scopes[0].light === "green" && /Claude is busy/.test(r.irisProblem), r); }
   for (const [what, bad, says] of [["no name", { name: " " }, /name/], ["no permissions in the text", { permissions: "it posts things" }, /permission/], ["no purpose", { purpose: "alerts" }, /for/]]) {

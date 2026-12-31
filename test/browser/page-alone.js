@@ -40,7 +40,7 @@ async function open({ world = {}, view = "overview", width = 1440, height = 900,
     "/api/apps": () => ({ apps: w.apps.map(a => a.label), items: w.apps }),
     // one person, one app: w.user(what was asked, days) and w.app(ids, days) give { events } or { fail: "why" }, or a promise of it (Okta takes its time)
     "/api/user-events": u => w.user(u.searchParams.getAll("q"), +u.searchParams.get("days")), "/api/app-events": u => w.app(u.searchParams.getAll("id"), +u.searchParams.get("days")), "/api/alerts/feed": () => ({ serverTime: NOW, alerts: w.alerts }), "/api/slack": () => w.slack || { configured: false },
-    "/api/policy": () => policyNow(),
+    "/api/policy": () => policyNow(), "/api/policy/audit": () => ({ rows: w.audit || [] }),
     "/api/google/events": () => ({ events: w.google, total: w.google.length, seq: w.google.length, epoch: 1, serverTime: NOW }),
     // the security scan: w.scan(how, body, days) gives how far it is, as the server says it; without it the scan is done at once and found w.spray and w.compromised
     "/api/security/scan": (u, how, body) => w.scan ? w.scan(how, body, +u.searchParams.get("days")) : scanned({ passwordSprayIndicators: w.spray, possibleCompromisedAccounts: w.compromised }),

@@ -16,7 +16,7 @@ function createAudit({ dir, log, stdout = true }) {
     const a = e.actor || null;
     const row = { ts: new Date().toISOString(), cat: e.cat || "system", action: clip(e.action, 60), ok: e.ok !== false,
       actor: a ? { name: clip(a.name, 120), email: clip(a.email, 120), role: clip(a.role, 20), verified: !!a.verified, via: clip(a.via, 20) } : null,
-      ip: clip(e.ip, 64), ua: clip(e.ua, 160), target: clip(e.target, 300), detail: clip(e.detail, 500), why: clip(e.why, 1000),
+      ip: clip(e.ip, 64), ua: clip(e.ua, 160), target: clip(e.target, 300), detail: clip(e.detail, 2000), why: clip(e.why, 1000),
       before: e.before === undefined ? null : e.before, after: e.after === undefined ? null : e.after };
     mem.push(row); if (mem.length > 3000) mem.shift();
     if (stdout) { try { process.stdout.write("AUDIT " + JSON.stringify(row) + "\n"); } catch { /* ignore */ } }
