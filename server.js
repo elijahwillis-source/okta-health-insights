@@ -284,7 +284,7 @@ async function checkSlackApp(form, actor) {
   return appChecks.check(form, actor);
 }
 // The requests that wait in Slack come in by themselves and are held against the same rules. Read-only: it cannot approve or refuse anything
-const slackRequests = require("./slack-requests.js").createRequests({ env, dir: cfg.dataDir, log, standard: () => policy.slackStandard(), check: appChecks.check, by: SYSTEM_ACTOR });
+const slackRequests = require("./slack-requests.js").createRequests({ env, dir: cfg.dataDir, log, standard: () => policy.slackStandard(), check: appChecks.check, by: SYSTEM_ACTOR, workspace: slack.workspace });
 // Every live check of a Mac is written down, by whoever asked and whichever way: the answer shows which programs someone has open
 function recordDeviceCheck({ actor, device, check, by }) { audit.write({ cat: "device", action: "device.check", actor, ip: actor && actor.ip, ua: actor && actor.ua, target: device, detail: "Looked at: " + check + (by ? ", through " + by : "") }); }
 const iris = createIris({ claude: createClaude({ key: cfg.anthropicKey, url: cfg.anthropicUrl, model: cfg.model, log }), tools: irisTools, log });

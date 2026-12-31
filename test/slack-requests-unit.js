@@ -25,7 +25,7 @@ function setup(over = {}) {
     const r = await w.slack(method, q); if (r instanceof Error) throw r;
     return { status: r.status || 200, headers: { get: h => (h.toLowerCase() === "retry-after" ? r.retryAfter : null) }, json: async () => { if (r.notJson) throw new Error("not json"); return r; } };
   };
-  w.requests = createRequests({ env: { SLACK_REQUESTS_TOKEN: TOKEN, ...over.env }, dir: w.dir, log: s => w.logs.push(s), standard: () => w.rules, clock: w.clock, fetchFn, by: { name: "Sightline" },
+  w.requests = createRequests({ env: { SLACK_REQUESTS_TOKEN: TOKEN, ...over.env }, dir: w.dir, log: s => w.logs.push(s), standard: () => w.rules, clock: w.clock, fetchFn, by: { name: "Sightline" }, workspace: async () => { if (over.home instanceof Error) throw over.home; return over.home || null; },
     check: async (form, actor, known) => { w.checks.push({ form, actor, known }); return w.judge(form, actor, known); } });
   w.look = () => w.requests.look(); w.go = async () => { w.requests.start(); await tick(); return w.look(); };
   return w;
@@ -50,12 +50,25 @@ const by = (look, id) => look.items.find(i => i.id === id);
     ok("a list without an end stops, and says that there is more", n === 10 && l.more === true, [n, l.more]); }
   { const w = setup({ env: { SLACK_REQUESTS_TEAMS: "T1, E9" }, slack: (m, q) => ({ ok: true, app_requests: q.team_id === "T1" ? [request(1), request(2)] : q.enterprise_id === "E9" ? [request(2), request(3)] : [], response_metadata: {} }) }), l = await w.go();
     ok("named workspaces and the organization are asked one by one, and nothing is listed twice", l.items.map(x => x.id).join() === "Ar3,Ar2,Ar1" && w.calls.every(c => !(c.q.team_id && c.q.enterprise_id)), w.calls.map(c => c.q)); }
-  for (const error of ["no_team_or_enterprise_provided", "missing_argument"]) {
+  for (const error of ["no_team_or_enterprise_provided", "missing_argument", "team_not_found"]) {
     const w = setup({ slack: (m, q) => m === "auth.teams.list" ? { ok: true, teams: [{ id: "T1", name: "Example" }] } : m === "auth.test" ? { ok: true, enterprise_id: "E9", team_id: "T1" } : q.team_id ? { ok: true, app_requests: [request(1)] } : q.enterprise_id ? { ok: true, app_requests: [request(2)] } : { ok: false, error } }), l = await w.go();
     ok(error + ": it finds the workspaces itself", l.items.length === 2 && l.problem === null, l); const n = w.calls.length; await w.clock.forward(2 * MIN + 1000);
     ok("... and only once", w.calls.slice(n).every(c => c.method === "admin.apps.requests.list" && (c.q.team_id || c.q.enterprise_id)), w.calls.slice(n)); }
   { const w = setup({ slack: m => (m === "admin.apps.requests.list" ? { ok: false, error: "no_team_or_enterprise_provided" } : { ok: false, error: "not_allowed_token_type" }) }), l = await w.go();
     ok("when it cannot find them, it says which setting helps", /SLACK_REQUESTS_TEAMS/.test(l.problem), l); }
+
+  // what the real Slack did on 30 December 2026: a key for the whole organization, no workspace named, "team_not_found"
+  { const w = setup({ slack: (m, q) => m === "auth.teams.list" ? { ok: true, teams: [] } : m === "auth.test" ? { ok: true, enterprise_id: "E9", team_id: "E9" } : q.enterprise_id === "E9" ? { ok: true, app_requests: [request(1)] } : { ok: false, error: "team_not_found" } }), l = await w.go();
+    ok("a key that only knows the organization: its requests are listed, and it says that a workspace is missing", l.items.length === 1 && /SLACK_REQUESTS_TEAMS/.test(l.problem || ""), l); await w.clock.forward(11 * MIN); ok("... also the next time", /SLACK_REQUESTS_TEAMS/.test(w.look().problem || ""), w.look().problem); }
+  for (const [says, teams, home] of [["the workspace that Sightline's own alerts go to is asked too", [], "T7"], ["... once, when Slack names it as well", [{ id: "T7" }], "T7"]]) {
+    const w = setup({ home, slack: (m, q) => m === "auth.teams.list" ? { ok: true, teams } : m === "auth.test" ? { ok: true, enterprise_id: "E9", team_id: "E9" } : q.team_id === "T7" ? { ok: true, app_requests: [request(1)] } : q.enterprise_id ? { ok: true, app_requests: [] } : { ok: false, error: "team_not_found" } }), l = await w.go();
+    ok(says, l.items.length === 1 && l.problem === null && w.calls.filter(c => c.q.team_id === "T7").length === 1, [l.problem, w.calls.map(c => c.q)]); }
+  { const over = { home: null, slack: (m, q) => m === "auth.teams.list" ? { ok: true, teams: [] } : m === "auth.test" ? { ok: true, enterprise_id: "E9", team_id: "E9" } : q.team_id === "T7" ? { ok: true, app_requests: [request(1)] } : q.enterprise_id ? { ok: true, app_requests: [] } : { ok: false, error: "team_not_found" } };
+    const w = setup(over); await w.go(); const first = w.look().problem; over.home = "T7"; await w.clock.forward(11 * MIN); ok("a workspace that was not known the first time is looked for again", /SLACK_REQUESTS_TEAMS/.test(first || "") && w.look().problem === null && w.look().items.length === 1, [first, w.look().problem]); }
+  { const w = setup({ home: new Error("x"), slack: m => (m.startsWith("auth") ? { ok: false, error: "x" } : { ok: false, error: "team_not_found" }) }), l = await w.go(); ok("nobody knows the workspace: it says which setting helps", /SLACK_REQUESTS_TEAMS/.test(l.problem), l.problem); }
+  { const w = setup({ env: { SLACK_REQUESTS_TEAMS: "T5" }, slack: () => ({ ok: false, error: "team_not_found" }) }), l = await w.go(); ok("a wrong workspace ID is said as that", /T5/.test(l.problem) && /does not know/.test(l.problem), l.problem); }
+  { const w = setup({ env: { SLACK_REQUESTS_TEAMS: "T5" }, slack: () => ({ ok: false, error: "team_access_not_granted" }) }), l = await w.go(); ok("a workspace the app may not look at: it says who can change that", /T5/.test(l.problem) && /admin/.test(l.problem), l.problem); }
+  { const w = setup({ env: { SLACK_REQUESTS_TEAMS: "T5,E9" } }); await w.go(); ok("the log says that reading works, and where", /reading works/.test(w.logs.join()) && /T5, E9/.test(w.logs.join()), w.logs); }
 
   console.log("--- Slack in trouble ---");
   for (const [error, says] of [["missing_scope", /admin\.apps:read/], ["not_an_admin", /owner or admin/], ["token_revoked", /SLACK_REQUESTS_TOKEN/], ["invalid_auth", /SLACK_REQUESTS_TOKEN/], ["token_expired", /expired/], ["app_management_app_not_installed_on_org", /whole organization/], ["feature_not_enabled", /plan/], ["something_new", /something_new/]]) {

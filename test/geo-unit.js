@@ -144,6 +144,12 @@ ok("the manifest description fits Slack's 140-character limit", MANIFEST.display
   const off = createSlack({ env: { SLACK_BOT_TOKEN: "xoxb-1" }, log }); r = await off.sendTest("x");
   ok("without a channel, Slack is off and a test says what is missing", !off.configured && r.error === "not_configured" && off.info().tokenSet && !off.info().channelSet);
 
+  // the reader of Slack app requests asks which workspace the alerts go to (slack-requests.js). It gets the ID, never the key
+  calls.length = 0; s = mk([{ json: { ok: true, team_id: "T7", url: "https://x.slack.com/" } }]); let home = await s.workspace();
+  ok("the workspace the alerts go to: its ID, and nothing else", home === "T7" && calls.length === 1 && calls[0].url === "http://slack.test/api/auth.test", [home, calls.length]);
+  s = mk([{ json: { ok: false, error: "invalid_auth" } }]); home = await s.workspace(); ok("... unknown when Slack does not say, and that is no failed alert", home === null && s.info().lastError === null, [home, s.info().lastError]);
+  calls.length = 0; home = await createSlack({ env: {}, log, fetchFn: async () => { calls.push(1); throw new Error("x"); } }).workspace(); ok("... and without a key nobody is asked", home === null && calls.length === 0);
+
   // what an answer means decides whether the outbox tries again (test/outbox-unit.js)
   const why = async reply => { s = mk([reply]); return (await s.post({ text: "x" })).why; };
   ok("answers that will not change are told apart from the ones worth another try", await why({ json: { ok: false, error: "is_archived" } }) === "channel" && await why({ json: { ok: false, error: "invalid_auth" } }) === "refused"

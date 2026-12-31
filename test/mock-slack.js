@@ -3,7 +3,9 @@
 //   GET  /_posts                 { posts: [what was accepted], attempts: n }
 //   GET  /_mode?m=ok|error|down|ratelimit   down: every post answers 503; error: every post answers channel_not_found; ratelimit: the next post answers 429 (Retry-After: 1) once
 //   GET  /api/admin.apps.requests.list   what waits for an answer (needs "Bearer xoxp-test-token"); POST /_requests [..] sets it
-//   GET  /_asked                 every method that was asked for with that key
+//                                like the real one does with the key of a whole organization: without a team_id or enterprise_id it answers "team_not_found"
+//   /api/auth.test               the organization (E1) for the xoxp key, the workspace (T1) for the xoxb key; /api/auth.teams.list names none
+//   GET  /_asked                 every method that was asked for, other than posting
 //   GET  /_reset                 forget everything
 const http = require("http"), PORT = +process.env.MOCK_SLACK_PORT || 4071;
 let requests = [], asked = [], mode = "ok", posts = [], attempts = 0, limited = false;
@@ -14,8 +16,13 @@ http.createServer((req, res) => {
   if (u.pathname === "/_asked") return json({ asked });
   if (u.pathname === "/_requests" && req.method === "POST") { let b = ""; req.on("data", c => b += c); req.on("end", () => { requests = JSON.parse(b); json({ ok: true }); }); return; }
   if (u.pathname.startsWith("/api/") && u.pathname !== "/api/chat.postMessage") {
-    asked.push(u.pathname.slice(5)); if (req.headers.authorization !== "Bearer xoxp-test-token") return json({ ok: false, error: "invalid_auth" });
-    return json(u.pathname === "/api/admin.apps.requests.list" ? { ok: true, app_requests: requests, response_metadata: { next_cursor: "" } } : { ok: false, error: "unknown_method" });
+    const m = u.pathname.slice(5), key = req.headers.authorization, q = u.searchParams; asked.push(m);
+    if (m === "auth.test" && key === "Bearer xoxb-test-token") return json({ ok: true, team_id: "T1" });
+    if (key !== "Bearer xoxp-test-token") return json({ ok: false, error: "invalid_auth" });
+    if (m === "auth.test") return json({ ok: true, enterprise_id: "E1", team_id: "E1", is_enterprise_install: true });
+    if (m === "auth.teams.list") return json({ ok: true, teams: [] });
+    if (m !== "admin.apps.requests.list") return json({ ok: false, error: "unknown_method" });
+    return json(q.get("team_id") === "T1" ? { ok: true, app_requests: requests, response_metadata: { next_cursor: "" } } : q.get("enterprise_id") === "E1" ? { ok: true, app_requests: [] } : { ok: false, error: "team_not_found" });
   }
   if (u.pathname === "/_reset") { posts = []; attempts = 0; limited = false; mode = "ok"; return json({}); }
   if (u.pathname === "/api/chat.postMessage" && req.method === "POST") {

@@ -102,13 +102,13 @@ check "without a key for them, no requests are read from Slack"  '"connected":fa
 echo "--- it survives a restart ---"
 kill ${PIDS[${#PIDS[@]}-1]}; sleep 1
 curl -s -X POST -d '[{"id":"Ar1","app":{"id":"A1","name":"Bell","description":"Posts a line when a build fails."},"user":{"id":"U1","name":"Sam","email":"sam@example.com"},"scopes":[{"name":"chat:write","token_type":"bot"},{"name":"admin.users:read","token_type":"user"}],"message":"for the builds","date_created":1798000000}]' localhost:4071/_requests >/dev/null
-start PORT=8071 DATA_DIR=$D1 SLACK_REQUESTS_TOKEN=xoxp-test-token; sleep 3.5
+start PORT=8071 DATA_DIR=$D1 SLACK_REQUESTS_TOKEN=xoxp-test-token SLACK_BOT_TOKEN=xoxb-test-token; sleep 3.5
 RQ=$(curl -s $U/api/slack-apps)
 check "with the key, what waits in Slack is there by itself, already held against the rules" true "$(echo "$RQ" | jq_ 'const i=j.requests.items[0];j.requests.connected&&j.requests.items.length===1&&i.name==="Bell"&&i.by.email==="sam@example.com"&&i.state==="done"&&i.answer.verdict==="other"&&i.answer.scopes[0].scope==="admin.users:read"')"
 check "... and the audit log says that Sightline did it"        true "$(curl -s "$U/api/audit" | jq_ 'j.rows.some(r=>r.action==="slackapp.check"&&/sightline/.test(JSON.stringify([r.who,r.actor]))&&/Bell/.test(JSON.stringify(r)))')"
 check "a person can have it checked again"                      '"id":"Ar1"' "$(curl -s -X POST -H "$J" -H "x-sightline-name: Dana Admin" -d '{"id":"Ar1"}' $U/api/slack-apps/requests/check)"
 check "... one that is gone is a clear answer (404)"            404 "$(code -X POST -H "$J" -d '{"id":"ArX"}' $U/api/slack-apps/requests/check)"
-check "Slack was only ever asked for the list"                  true "$(curl -s localhost:4071/_asked | jq_ 'j.asked.length>0&&j.asked.every(m=>m==="admin.apps.requests.list")')"
+check "Slack was only ever asked for the list, and for which workspace" true "$(curl -s localhost:4071/_asked | jq_ 'j.asked.includes("admin.apps.requests.list")&&j.asked.every(m=>["admin.apps.requests.list","auth.test","auth.teams.list"].includes(m))')"
 check "the key is in no answer, file or log"                    false "$(echo "$RQ$(curl -s $U/api/status)$(cat $D1/*.json* /tmp/policy-server.log)" | grep -q 'xoxp-test-token' && echo true || echo false)"
 S2=$(curl -s $U/api/policy)
 check "after a restart the app decisions are still there"       1 "$(echo "$S2" | jq_ 'j.approvals.length')"

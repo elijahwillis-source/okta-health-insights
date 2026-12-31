@@ -60,7 +60,7 @@ function createSlack({ env, log, fetchFn }) {
       const r = await (fetchFn || fetch)(base + "/" + method, { method: "POST", headers: { "content-type": "application/json; charset=utf-8", authorization: "Bearer " + token }, body: JSON.stringify(body), signal: ctl.signal });
       if (r.status === 429) return { ok: false, error: "rate_limited", retryAfter: Math.min(60, Math.max(1, +r.headers.get("retry-after") || 5)) };
       const j = await r.json().catch(() => ({}));
-      return j.ok ? { ok: true, ts: j.ts, channel: j.channel } : { ok: false, error: clip(j.error || ("http_" + r.status), 60) };
+      return j.ok ? { ok: true, ts: j.ts, channel: j.channel, team: j.team_id } : { ok: false, error: clip(j.error || ("http_" + r.status), 60) };
     } catch (e) { return { ok: false, error: e && e.name === "AbortError" ? "timeout" : "network_error" }; }
     finally { clearTimeout(t); }
   }
@@ -120,6 +120,8 @@ function createSlack({ env, log, fetchFn }) {
   return {
     configured, channel, limits: { perMinute: cap, summaryMs }, info, manifest: () => JSON.parse(JSON.stringify(MANIFEST)), hint: inPlainWords,
     alertMessage, message, bundle, notice, post,
+    // the ID of the workspace the alerts go to (T...), or null. For slack-requests.js: the key of a whole organization has to say which workspace it means
+    async workspace() { const r = token ? await call("auth.test", {}) : {}; return r.ok && /^T[A-Z0-9]+$/.test(r.team) ? r.team : null; },
     // a message so an admin can check the setup end to end. Someone is waiting for the answer, so it is not put in the outbox; only a "slow down" and a missing network are tried again, briefly.
     async sendTest(who) {
       const m = { text: "Sightline test message from " + mx(who, 80) + ". If you can read this, Slack alerts are working.", blocks: [{ type: "section", text: { type: "mrkdwn", text: "*Sightline test message*\nSent by " + mx(who, 80) + ". If you can read this, Slack alerts are working." } }] };

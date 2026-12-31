@@ -3,7 +3,7 @@
  * The Slack app requests that wait for an answer, in one place: reads them from Slack every two minutes, has each new one checked once (slack-apps.js does
  * the checking) and keeps the answers in DATA_DIR/slack-requests.json, so a restart pays for nothing twice.
  *
- *   createRequests({ env, dir, log, standard, check, by })   start(), look() (what the page gets), again(id, actor) (check this one now), wake() (the rules
+ *   createRequests({ env, dir, log, standard, check, by, workspace })   start(), look() (what the page gets), again(id, actor) (check this one now), wake() (the rules
  *                                                                changed: do not wait for the next round), close()
  *
  * IT ONLY READS. The key (SLACK_REQUESTS_TOKEN: a user token of a Slack app of its own, permission admin.apps:read, installed on the whole organization)
@@ -29,10 +29,10 @@ function web(v, ours) {                                  // a real web address, 
 const NO_KEY = "Slack does not accept the key. Install the Slack app again and save its new key as SLACK_REQUESTS_TOKEN.", NO_ADMIN = "The person who installed the Slack app has to be a Slack org owner or admin, and it looks as if they are not.",
   NOT_ORG = "The Slack app has to be installed on the whole organization, not on one workspace.", WHICH = "Slack wants to know which workspace to look at. Add its ID (it starts with T) as SLACK_REQUESTS_TEAMS.";
 const WHY = { missing_scope: "The key is missing the permission admin.apps:read.", not_an_admin: NO_ADMIN, user_is_restricted: NO_ADMIN, not_allowed: NO_ADMIN, no_permission: NO_ADMIN, access_denied: NO_ADMIN,
-  app_management_app_not_installed_on_org: NOT_ORG, team_access_not_granted: NOT_ORG, invalid_auth: NO_KEY, not_authed: NO_KEY, token_revoked: NO_KEY, account_inactive: NO_KEY, token_expired: "The key has expired. Install the Slack app again and save its new key as SLACK_REQUESTS_TOKEN.",
-  not_allowed_token_type: "That is the wrong kind of key. It has to be the User OAuth Token, which starts with xoxp-.", feature_not_enabled: "Slack says that this is not part of your plan.", no_team_or_enterprise_provided: WHICH, missing_argument: WHICH,
+  app_management_app_not_installed_on_org: NOT_ORG, team_access_not_granted: "The Slack app may not look at this workspace yet. A Slack org admin can add it there: Organization settings, Integrations, Installed apps, the three dots, Add to more workspaces.", invalid_auth: NO_KEY, not_authed: NO_KEY, token_revoked: NO_KEY, account_inactive: NO_KEY, token_expired: "The key has expired. Install the Slack app again and save its new key as SLACK_REQUESTS_TOKEN.",
+  not_allowed_token_type: "That is the wrong kind of key. It has to be the User OAuth Token, which starts with xoxp-.", feature_not_enabled: "Slack says that this is not part of your plan.", no_team_or_enterprise_provided: WHICH, missing_argument: WHICH, team_not_found: "Slack does not know this workspace, or the key may not see it. Check SLACK_REQUESTS_TEAMS.", enterprise_not_found: "Slack does not know this organization. Check SLACK_REQUESTS_TEAMS.",
   ratelimited: "Slack asked Sightline to slow down.", timeout: "Slack did not answer in time.", network_error: "Slack could not be reached." };
-const BROKEN = /^(network_error|timeout|http_5\d\d|internal_error|fatal_error|service_unavailable|request_timeout)$/, NEEDS_PLACE = /^(no_team_or_enterprise_provided|missing_argument)$/;
+const BROKEN = /^(network_error|timeout|http_5\d\d|internal_error|fatal_error|service_unavailable|request_timeout)$/, NEEDS_PLACE = /^(no_team_or_enterprise_provided|missing_argument|team_not_found)$/;      // the last one is what Slack really says to a key of a whole organization (seen in December 2026)
 const inWords = error => WHY[error] || (BROKEN.test(error) ? "Slack is having problems right now." : "Slack answered: " + error + ".");
 
 // one request as Slack tells it -> what is kept. null when it has no id
@@ -50,11 +50,12 @@ function formOf(i) {
 }
 
 const realClock = { now: () => Date.now(), after(ms, fn) { const t = setTimeout(fn, ms); if (t.unref) t.unref(); return () => clearTimeout(t); } };
-// standard(): Security's rules as saved ({ savedAt }), or null. check(form, actor, fromSlack): createAppCheck's. by: who the audit log names when nobody clicked
-function createRequests({ env, dir, log, standard, check, by, clock = realClock, fetchFn }) {
+// standard(): Security's rules as saved ({ savedAt }), or null. check(form, actor, fromSlack): createAppCheck's. by: who the audit log names when nobody clicked.
+// workspace(): the ID of the workspace Sightline's own alerts go to, or null (slack.js)
+function createRequests({ env, dir, log, standard, check, by, workspace = async () => null, clock = realClock, fetchFn }) {
   const token = String(env.SLACK_REQUESTS_TOKEN || "").trim(), base = String(env.SLACK_API_BASE || "https://slack.com/api").replace(/\/+$/, "");
   let places = String(env.SLACK_REQUESTS_TEAMS || "").split(/[\s,]+/).filter(p => /^[TE][A-Z0-9]+$/i.test(p)); if (!places.length) places = [""];      // "": Slack finds it itself, when there is only one workspace
-  let items = [], trouble = null, lastRead = null, more = false, told = null, wait = null, closed = false, now = null;      // now: the id that is being checked
+  let items = [], trouble = null, lastRead = null, more = false, told, wait = null, closed = false, noTeam = false, now = null;      // now: the id that is being checked
   const wanted = new Map(), spent = [];                  // clicked: id -> who. spent: when Sightline checked one by itself, in the last hour
   const store = createStore({ dir, file: "slack-requests.json", what: "Slack app requests", log, snapshot: () => ({ lastRead, items }) });
   if (token) { const s = store.load(); items = (Array.isArray(s.items) ? s.items : []).filter(i => i && typeof i.id === "string" && i.name && Array.isArray(i.scopes) && i.by); lastRead = typeof s.lastRead === "string" ? s.lastRead : null; }
@@ -79,21 +80,24 @@ function createRequests({ env, dir, log, standard, check, by, clock = realClock,
     }
     return { ok: true, list, more: true };
   }
-  // an organization with several workspaces: Slack wants to hear which. Asked once; neither question needs a permission of its own
+  // a key of a whole organization: Slack wants to hear which workspace. Neither question needs a permission of its own, but Slack names only workspaces the
+  // app was added to, so the one our alerts go to is asked too
   async function findPlaces() {
-    const t = await ask("auth.teams.list", { limit: 100 }), me = await ask("auth.test");
-    return [...new Set([...(t.ok && Array.isArray(t.teams) ? t.teams.map(x => x && x.id) : []), me.ok && me.enterprise_id, me.ok && me.team_id].filter(id => /^[TE][A-Z0-9]+$/.test(id)))];
+    const t = await ask("auth.teams.list", { limit: 100 }), me = await ask("auth.test"), home = await workspace().catch(() => null);
+    return [...new Set([home, ...(t.ok && Array.isArray(t.teams) ? t.teams.map(x => x && x.id) : []), me.ok && me.enterprise_id, me.ok && me.team_id].filter(id => /^[TE][A-Z0-9]+$/.test(id)))];
   }
   async function read() {
-    let got = []; for (const p of places) got.push(await readPlace(p));
-    if (!places[0] && NEEDS_PLACE.test(got[0].error)) { const found = await findPlaces(); if (found.length) { places = found; got = []; for (const p of places) got.push(await readPlace(p)); } }
+    const readAll = async () => { const all = []; for (const p of places) all.push(await readPlace(p)); return all; };
+    let got = noTeam ? [] : await readAll();
+    if (noTeam || (!places[0] && NEEDS_PLACE.test(got[0].error))) { const found = await findPlaces(); if (found.length) { places = found; noTeam = !found.some(p => /^T/i.test(p)); } if (places[0]) got = await readAll(); else got[0].error = "missing_argument"; }
+    if (noTeam) got.push({ ok: false, error: "missing_argument", list: [], place: "" });      // only the organization was found: requests for one workspace would be missed, so say it
     const bad = got.filter(g => !g.ok), was = new Map(items.map(i => [i.id, i])), fresh = new Map();
     for (const g of got) for (const r of g.list) { const s = slim(r); if (s) fresh.set(s.id, { ...s, check: (was.get(s.id) || {}).check || null }); }
     more = got.some(g => g.more);
     if (bad.length || more) for (const [id, i] of was) if (!fresh.has(id)) fresh.set(id, i);      // not read completely: nobody knows whether these are gone
     items = [...fresh.values()]; if (!bad.length) lastRead = new Date(clock.now()).toISOString();
-    trouble = bad.length ? [...new Set(bad.map(b => inWords(b.error) + (got.length > 1 ? " (" + b.place + ")" : "")))].join(" ") : null;
-    if (trouble !== told) { log("Slack app requests: " + (trouble || "reading works.")); told = trouble; }
+    trouble = bad.length ? [...new Set(bad.map(b => inWords(b.error) + (b.place ? " (" + b.place + ")" : "")))].join(" ") : null;
+    if (trouble !== told) { log("Slack app requests: " + (trouble || "reading works" + (places[0] ? " (" + places.join(", ") + ")" : "") + ".")); told = trouble; }
     store.save();
     return bad.reduce((ms, b) => Math.max(ms, b.retryAfter ? b.retryAfter * 1000 : BROKEN.test(b.error) ? 0 : REFUSED), EVERY);
   }
