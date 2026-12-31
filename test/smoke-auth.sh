@@ -19,7 +19,9 @@ signin() { curl -s "$M/_user?email=$2&name=$(echo "$3" | sed 's/ /%20/g')&groups
 me() { curl -s -b "$1" $U/api/me; }
 mode() { curl -s "$M/_mode?m=$1" >/dev/null; }
 MOCK_O_PORT=4063 node test/fake-osctrl.js >/dev/null 2>&1 & PIDS+=($!)
-start 8060 $D1 AUDIT_STDOUT=true ASSISTANT_MIN_ROLE=admin OSCTRL_API_URL=http://localhost:4063 OSCTRL_API_USER=ai-readonly OSCTRL_API_PASSWORD=x OSCTRL_QUERY_POLL_MS=500 OSCTRL_CPU_SAMPLE_MS=1000
+MOCK_SLACK_PORT=4072 node test/mock-slack.js >/dev/null 2>&1 & PIDS+=($!); sleep 0.5
+curl -s -X POST -d '[{"id":"Ar1","app":{"id":"A1","name":"Bell","description":"Posts a line when a build fails."},"user":{"id":"U1","name":"Sam","email":"sam@example.com"},"team":{"id":"T1","name":"Example"},"scopes":[{"name":"chat:write","token_type":"bot"}],"message":"For the builds","date_created":'$(date +%s)'}]' localhost:4072/_requests >/dev/null
+start 8060 $D1 SLACK_API_BASE=http://localhost:4072/api SLACK_REQUESTS_TOKEN=xoxp-write-token SLACK_REQUESTS_TEAMS=T1 AUDIT_STDOUT=true ASSISTANT_MIN_ROLE=admin OSCTRL_API_URL=http://localhost:4063 OSCTRL_API_USER=ai-readonly OSCTRL_API_PASSWORD=x OSCTRL_QUERY_POLL_MS=500 OSCTRL_CPU_SAMPLE_MS=1000
 
 echo "--- the front door ---"
 check "a page request without a session is sent to sign in"          "location: /login?next=%2f" "$(curl -s -D - -o /dev/null $U/ | tr -d '\r' | tr 'A-Z' 'a-z')"
@@ -81,6 +83,16 @@ check "a user cannot see the Slack settings, the manifest or send a test (403)" 
 check "a user cannot read Security's Slack rules, check an app or change the rules (403)" 403403403 "$(code -b $J/user $U/api/slack-apps)$(code -b $J/user -X POST -H "$H" -d '{}' $U/api/slack-apps/check)$(code -b $J/user -X PUT -H "$H" -d '{"text":"x","from":"version 1"}' $U/api/policy/slack-rules)"
 check "... nor have a waiting Slack request checked again (403)"      403 "$(code -b $J/user -X POST -H "$H" -d '{"id":"Ar1"}' $U/api/slack-apps/requests/check)"
 check "an admin can read them"                                         '"configured":false' "$(curl -s -b $J/admin $U/api/slack-apps)"
+SEEN=$(curl -s -b $J/admin $U/api/slack-apps | jq_ 'j.requests.decide+" "+j.requests.items[0].seen'); check "... and the page hears that this key may answer them"   "true " "$SEEN"
+DEC() { echo "{\"id\":\"A1@T1\",\"seen\":\"${SEEN#* }\",\"answer\":\"approve\",\"why\":\"$1\"}"; }; DU=$U/api/slack-apps/requests/decide
+check "a user cannot approve a Slack app (403)"                        403 "$(code -b $J/user -X POST -H "$H" -d "$(DEC "Security said yes to it.")" $DU)"
+check "... nor can anybody without a session (401), or another website with an admin's session (403)" 401403 "$(code -X POST -H "$H" -d "$(DEC "Security said yes to it.")" $DU)$(code -b $J/admin -X POST -H "$H" -H "Origin: https://evil.example" -d "$(DEC "Security said yes to it.")" $DU)"
+check "an admin has to say why (400)"                                  400 "$(code -b $J/admin -X POST -H "$H" -d "$(DEC "")" $DU)"
+check "... and until then Slack has heard nothing"                     '{"answers":[]}' "$(curl -s localhost:4072/_answers)"
+check "with a reason it is approved, and leaves the list"              '"items":[]' "$(curl -s -b $J/admin -X POST -H "$H" -d "$(DEC "Security said yes to it.")" $DU)"
+check "Slack got that one answer, for that request in that workspace"  '{"answers":[{"method":"admin.apps.approve","request_id":"Ar1","team_id":"T1"}]}' "$(curl -s localhost:4072/_answers)"
+check "a second time is a clear answer, not a second approval (404)"   404 "$(code -b $J/admin -X POST -H "$H" -d "$(DEC "Security said yes to it.")" $DU)"
+check "the audit log says who approved what, and why"                  true "$(curl -s -b $J/admin "$U/api/audit" | jq_ 'const r=j.rows.find(r=>r.action==="slackapp.approve");!!r&&r.ok!==false&&r.target==="Bell"&&/admin@x.test/.test(JSON.stringify(r))&&/Security said yes/.test(JSON.stringify(r))&&/chat:write/.test(r.detail)')"
 check "an admin can try a location rule"                               200 "$(code -b $J/admin -X POST -H "$H" -d '{"rule":'"$GR"'}' $U/api/geo/preview)"
 check "an admin can read the Slack settings, which never include a token" '"configured":false' "$(curl -s -b $J/admin $U/api/slack)"
 check "an admin can download the Slack manifest"                       200 "$(code -b $J/admin $U/api/slack/manifest)"

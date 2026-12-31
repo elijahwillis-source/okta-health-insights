@@ -283,8 +283,13 @@ async function checkSlackApp(form, actor) {
   if ((auth.enabled || auth.misconfigured) && !auth.roleAtLeast(actor, "admin")) return { error: "Only admins can check Slack apps." };
   return appChecks.check(form, actor);
 }
-// The requests that wait in Slack come in by themselves and are held against the same rules. Read-only: it cannot approve or refuse anything
-const slackRequests = require("./slack-requests.js").createRequests({ env, dir: cfg.dataDir, log, standard: () => policy.slackStandard(), check: appChecks.check, by: SYSTEM_ACTOR, workspace: slack.workspace });
+// The requests that wait in Slack come in by themselves and are held against the same rules. Approving and denying is a person's click (the route below), and
+// every one is written down, also one that did not work
+function recordSlackAnswer(x) {
+  audit.write({ cat: "policy", action: x.answer === "approve" ? "slackapp.approve" : "slackapp.deny", ok: x.ok, actor: x.actor, ip: x.actor.ip, ua: x.actor.ua, target: x.app, why: x.why,
+    detail: (x.note ? x.note + " " : "") + "For " + x.where + ". Asks for " + x.scopes.join(", ") + (x.iris ? ". Iris said: " + x.iris : ". Iris had not checked it") });
+}
+const slackRequests = require("./slack-requests.js").createRequests({ env, dir: cfg.dataDir, log, standard: () => policy.slackStandard(), check: appChecks.check, by: SYSTEM_ACTOR, record: recordSlackAnswer, workspace: slack.workspace });
 // Every live check of a Mac is written down, by whoever asked and whichever way: the answer shows which programs someone has open
 function recordDeviceCheck({ actor, device, check, by }) { audit.write({ cat: "device", action: "device.check", actor, ip: actor && actor.ip, ua: actor && actor.ua, target: device, detail: "Looked at: " + check + (by ? ", through " + by : "") }); }
 const iris = createIris({ claude: createClaude({ key: cfg.anthropicKey, url: cfg.anthropicUrl, model: cfg.model, log }), tools: irisTools, log });
@@ -566,13 +571,17 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === "/api/slack-apps" && req.method === "GET") {
       if (!auth.roleAtLeast(who, "admin")) return forbid("admin");
       const s = policy.slackStandard(), r = s && readStandard(s.text);
-      const requests = slackRequests.look();
+      const requests = slackRequests.look(); requests.decide = requests.decide && auth.enabled;      // without sign-in nobody can prove who they are
       return send(req, res, 200, s ? { configured: true, requests, from: s.from, savedBy: s.savedBy, savedAt: s.savedAt, tiers: r.tiers.map(t => ({ name: t.name, refused: t.refused, permissions: t.scopes.length })), never: r.never.map(x => x.name), problems: r.problems } : { configured: false, requests });
     }
     if (url.pathname === "/api/slack-apps/requests/check" && req.method === "POST") {      // one that waits, once more
       if (!auth.roleAtLeast(who, "admin")) return forbid("admin");
       if (!rateOk(rateKeyOf(req))) return send(req, res, 429, { error: "Too many checks in a minute. Wait a moment." });
       return send(req, res, 200, slackRequests.again(String((await readBody(req)).id || ""), actorOf(req)));
+    }
+    if (url.pathname === "/api/slack-apps/requests/decide" && req.method === "POST") {      // approve or deny one in Slack: a person's click, never anything else
+      if (!auth.roleAtLeast(who, "admin")) return forbid("admin"); if (!auth.enabled) return send(req, res, 403, { error: "Only someone who is signed in can answer a request." });
+      return send(req, res, 200, await slackRequests.decide(await readBody(req), actorOf(req)));
     }
     if (url.pathname === "/api/slack-apps/check" && req.method === "POST") {
       if (!auth.roleAtLeast(who, "admin")) return forbid("admin");
