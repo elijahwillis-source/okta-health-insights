@@ -83,7 +83,7 @@ check "a user cannot see the Slack settings, the manifest or send a test (403)" 
 check "a user cannot read Security's Slack rules, check an app or change the rules (403)" 403403403 "$(code -b $J/user $U/api/slack-apps)$(code -b $J/user -X POST -H "$H" -d '{}' $U/api/slack-apps/check)$(code -b $J/user -X PUT -H "$H" -d '{"text":"x","from":"version 1"}' $U/api/policy/slack-rules)"
 check "... nor have a waiting Slack request checked again (403)"      403 "$(code -b $J/user -X POST -H "$H" -d '{"id":"Ar1"}' $U/api/slack-apps/requests/check)"
 check "an admin can read them"                                         '"configured":false' "$(curl -s -b $J/admin $U/api/slack-apps)"
-SEEN=$(curl -s -b $J/admin $U/api/slack-apps | jq_ 'j.requests.decide+" "+j.requests.items[0].seen'); check "... and the page hears that this key may answer them"   "true " "$SEEN"
+SEEN=$(curl -s -b $J/admin $U/api/slack-apps | jq_ 'j.requests.mayAnswer+" "+j.requests.items[0].seen'); check "... and the page hears that this key may answer them"   "true " "$SEEN"
 DEC() { echo "{\"id\":\"A1@T1\",\"seen\":\"${SEEN#* }\",\"answer\":\"approve\",\"why\":\"$1\"}"; }; DU=$U/api/slack-apps/requests/decide
 check "a user cannot approve a Slack app (403)"                        403 "$(code -b $J/user -X POST -H "$H" -d "$(DEC "Security said yes to it.")" $DU)"
 check "... nor can anybody without a session (401), or another website with an admin's session (403)" 401403 "$(code -X POST -H "$H" -d "$(DEC "Security said yes to it.")" $DU)$(code -b $J/admin -X POST -H "$H" -H "Origin: https://evil.example" -d "$(DEC "Security said yes to it.")" $DU)"
