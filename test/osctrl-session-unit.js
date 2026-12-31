@@ -52,7 +52,7 @@ const TESTS = {
   async "no answer"() {
     const s = await fake({ macs: 2 }), c = client(s, { timeoutMs: 200 }); await c.get(NODES); s.trouble = () => "hang"; const t = Date.now(), m = await why(c.get(NODES));
     ok("osctrl does not answer: it gives up after the time that was set", /did not answer/.test(m) && Date.now() - t < 1500, [m, Date.now() - t]);
-    s.close(); const e = await why(c.get(NODES)); ok("osctrl cannot be reached at all: said so", /cannot be reached/.test(e) && /ECONN/.test(e), e);
+    s.close(); const e = await why(c.get(NODES)); ok("osctrl cannot be reached at all: said so", /cannot be reached \((ECONN|UND_ERR_SOCKET)/.test(e), e);      // which code it is depends on whether the connection was still open
   },
   async "one place"() {
     const read = f => fs.readFileSync(path.join(__dirname, "..", f), "utf8");
